@@ -114,6 +114,11 @@ public class Transaction {
     @Column(name = "deleted_at")
     private LocalDateTime deletedAt;
 
+    /** 乐观锁版本；每次交易字段变更递增，用于 MCP 修改/删除/恢复的并发保护。 */
+    @Version
+    @Column(nullable = false, columnDefinition = "BIGINT NOT NULL DEFAULT 1")
+    private Long version = 1L;
+
     @ManyToMany(fetch = FetchType.LAZY)
     @JoinTable(
         name = "transaction_tags",
@@ -370,6 +375,14 @@ public class Transaction {
 
     public void setDeletedAt(LocalDateTime deletedAt) {
         this.deletedAt = deletedAt;
+    }
+
+    public Long getVersion() {
+        return version;
+    }
+
+    public void setVersion(Long version) {
+        this.version = version;
     }
 
     @Override

@@ -50,6 +50,7 @@ import { useRouter } from 'vue-router'
 import { Wallet } from 'lucide-vue-next'
 import MessageBanner from '@/components/MessageBanner.vue'
 import { ApiError } from '@/api/http'
+import { useMessage } from '@/composables/useMessage'
 import { useAuthStore } from '@/stores/auth'
 import { useLedgerStore } from '@/stores/ledger'
 import { useSlidingTabs } from '@/utils/slidingTabs'
@@ -63,13 +64,13 @@ const form = reactive({
   username: '',
   password: ''
 })
-const message = reactive<{ text: string; type: 'success' | 'error' | 'info' }>({
-  text: '',
-  type: 'info'
-})
+const { message, show, showError, clear } = useMessage()
 const { tabsRef: authTabsRef, syncTabs: syncAuthTabs, handleTabKeydown: handleAuthTabKeydown } = useSlidingTabs(index => {
   setMode(index === 0 ? 'login' : 'register')
 })
+// Used by the template's string ref binding. Keep an explicit reference for
+// vue-tsc's noUnusedLocals check.
+void authTabsRef
 
 function setMode(value: 'login' | 'register'): void {
   if (mode.value === value) return
@@ -78,10 +79,9 @@ function setMode(value: 'login' | 'register'): void {
 }
 
 async function submit(): Promise<void> {
-  message.text = ''
+  clear()
   if (mode.value === 'register' && (form.password.length < 10 || !/[A-Za-z]/.test(form.password) || !/[0-9]/.test(form.password))) {
-    message.type = 'error'
-    message.text = '密码至少 10 位，且需同时包含字母和数字'
+    show('error', '密码至少 10 位，且需同时包含字母和数字')
     return
   }
   submitting.value = true
@@ -95,8 +95,8 @@ async function submit(): Promise<void> {
     await ledger.load()
     await router.replace({ name: ledger.state.ledgers.length ? 'dashboard' : 'ledgers' })
   } catch (error) {
-    message.type = 'error'
-    message.text = error instanceof ApiError ? error.message : '操作失败，请稍后重试'
+    if (error instanceof ApiError) show('error', error.message || '操作失败，请稍后重试')
+    else showError(error)
   } finally {
     submitting.value = false
   }

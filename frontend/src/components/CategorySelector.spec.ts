@@ -36,13 +36,20 @@ function rect(top: number, left = 20, width = 350, height = 42): DOMRect {
   return { top, left, width, height, right: left + width, bottom: top + height, x: left, y: top, toJSON() {} }
 }
 
-function render(position: DOMRect, clip?: DOMRect) {
+function render(position: DOMRect, clip?: DOMRect, stickyHeader?: DOMRect) {
   const host = document.createElement('div')
   document.body.append(host)
   hosts.push(host)
   if (clip) {
     host.style.overflow = 'auto'
     vi.spyOn(host, 'getBoundingClientRect').mockReturnValue(clip)
+  }
+  if (stickyHeader) {
+    host.classList.add('modal-panel')
+    const header = document.createElement('div')
+    header.className = 'modal-header'
+    vi.spyOn(header, 'getBoundingClientRect').mockReturnValue(stickyHeader)
+    host.append(header)
   }
   const wrapper = mount(CategorySelector, {
     attachTo: host,
@@ -102,6 +109,15 @@ describe('分类列表在手机可见区域内定位', () => {
     expect(list.element.style.maxHeight).toBe('286px')
     expect(list.element.style.width).toBe('320px')
     expect(list.element.style.left).toBe('-188px')
+  })
+
+  it('向上展开时在吸顶弹窗标题下方为搜索框留出空间', async () => {
+    const wrapper = render(rect(600, 230, 120), rect(300, 20, 350, 440), rect(300, 20, 350, 68))
+    await open(wrapper)
+    const list = wrapper.get<HTMLElement>('.cs-dropdown')
+    expect(list.attributes('data-placement')).toBe('above')
+    expect(list.element.style.maxHeight).toBe('218px')
+    expect(list.element.style.bottom).toBe('48px')
   })
 
   it('键盘缩小或平移visualViewport后调整方向、高度，触发框暂时被键盘覆盖时列表仍留在可见区', async () => {

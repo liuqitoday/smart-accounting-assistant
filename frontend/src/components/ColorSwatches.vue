@@ -15,7 +15,7 @@
 </template>
 
 <script setup lang="ts">
-import { presetColors } from '@/utils/format'
+import { colorChoices } from '@/utils/format'
 
 withDefaults(
   defineProps<{
@@ -24,7 +24,7 @@ withDefaults(
     labelledby?: string
   }>(),
   {
-    colors: () => presetColors
+    colors: () => colorChoices
   }
 )
 

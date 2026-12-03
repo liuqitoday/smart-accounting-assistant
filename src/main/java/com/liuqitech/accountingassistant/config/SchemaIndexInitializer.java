@@ -31,6 +31,7 @@ public class SchemaIndexInitializer implements CommandLineRunner {
     public void run(String... args) {
         createPersistentLoginsTable();
         createTransactionSaveReceipts();
+        createTransactionMutationSchema();
         createMcpTables();
         createUniqueIndexes();
         logger.debug("数据库索引初始化完成");
@@ -49,8 +50,23 @@ public class SchemaIndexInitializer implements CommandLineRunner {
         jdbc.execute("CREATE TABLE IF NOT EXISTS mcp_call_logs ("
                 + "id VARCHAR(36) PRIMARY KEY, connection_id VARCHAR(36) NOT NULL, ledger_id BIGINT, "
                 + "tool_name VARCHAR(80) NOT NULL, request_id VARCHAR(36), transaction_id BIGINT, "
-                + "outcome VARCHAR(20) NOT NULL, error_code VARCHAR(80), created_at BIGINT NOT NULL, duration_ms BIGINT NOT NULL)");
+                + "outcome VARCHAR(20) NOT NULL, error_code VARCHAR(80), created_at BIGINT NOT NULL, duration_ms BIGINT NOT NULL, "
+                + "before_json TEXT, after_json TEXT)");
+        safeExec("ALTER TABLE mcp_call_logs ADD COLUMN before_json TEXT");
+        safeExec("ALTER TABLE mcp_call_logs ADD COLUMN after_json TEXT");
         jdbc.execute("CREATE INDEX IF NOT EXISTS idx_mcp_calls_connection_time ON mcp_call_logs(connection_id, created_at DESC)");
+    }
+
+    private void createTransactionMutationSchema() {
+        // Upgrade databases created before MCP mutation support. Hibernate maps
+        // the same column through @Version on new databases.
+        safeExec("ALTER TABLE transactions ADD COLUMN version BIGINT NOT NULL DEFAULT 1");
+        safeExec("UPDATE transactions SET version = 1 WHERE version IS NULL OR version < 1");
+        jdbc.execute("CREATE TABLE IF NOT EXISTS mcp_mutation_receipts ("
+                + "ledger_id BIGINT NOT NULL, username VARCHAR(50) NOT NULL, client_request_id VARCHAR(36) NOT NULL, "
+                + "tool_name VARCHAR(80) NOT NULL, transaction_id BIGINT NOT NULL, request_hash VARCHAR(64) NOT NULL, "
+                + "response_json TEXT NOT NULL, created_at BIGINT NOT NULL, "
+                + "PRIMARY KEY (ledger_id, username, client_request_id))");
     }
 
     /**

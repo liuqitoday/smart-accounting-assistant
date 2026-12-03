@@ -1,6 +1,6 @@
 <template>
-  <div class="flow-list">
-    <section v-for="group in groups" :key="group.date" class="flow-group">
+  <TransitionGroup tag="div" class="flow-list" :css="false" @enter="enterMutation" @leave="leaveMutation">
+    <section v-for="group in groups" :key="group.date" class="flow-group" :data-row-motion="group.items.length === 1 ? motionFor(group.items[0].id) : undefined">
       <header class="flow-day">
         <span>{{ group.label }}</span>
         <span class="flow-day-sums">
@@ -9,37 +9,39 @@
         </span>
       </header>
 
-      <article v-for="item in group.items" :key="item.id" class="flow-item">
-        <span class="cat-icon" :style="{ background: visual(item).bg }">{{ visual(item).icon }}</span>
-        <div class="flow-main">
-          <div class="flow-title">{{ item.description }}</div>
-          <div class="flow-sub">
-            <span>{{ categoryText(item) }}</span>
-            <span v-if="item.parsedMerchant">· {{ item.parsedMerchant }}</span>
-            <span v-if="item.relatedUser">· 相关人员 {{ item.relatedUser }}</span>
-            <span v-for="tag in item.tags || []" :key="tag.id" class="flow-mini-tag">
-              <span class="tag-dot" :style="{ background: tag.color || '#95876F' }" />
-              {{ tag.name }}
+      <TransitionGroup :css="false" @enter="enterMutation" @leave="leaveMutation">
+        <article v-for="item in group.items" :key="item.id" class="flow-item" :data-transaction-id="item.id" :data-row-motion="motionFor(item.id)" :data-row-edited="item.id === editedRowId ? '' : undefined">
+          <span class="cat-icon" :style="{ background: visual(item).bg }">{{ visual(item).icon }}</span>
+          <div class="flow-main">
+            <div class="flow-title">{{ item.description }}</div>
+            <div class="flow-sub">
+              <span>{{ categoryText(item) }}</span>
+              <span v-if="item.parsedMerchant">· {{ item.parsedMerchant }}</span>
+              <span v-if="item.relatedUser">· 相关人员 {{ item.relatedUser }}</span>
+              <span v-for="tag in item.tags || []" :key="tag.id" class="flow-mini-tag">
+                <span class="tag-dot" :style="{ background: tag.color || '#95876F' }" />
+                {{ tag.name }}
+              </span>
+            </div>
+          </div>
+          <div class="flow-side">
+            <span class="flow-amount" :class="{ income: item.type === 'INCOME', transfer: item.type === 'TRANSFER' }">
+              <template v-if="item.type === 'TRANSFER'">⇄ {{ formatPlainMoney(item.amount) }}</template>
+              <template v-else>{{ formatSignedPlainMoney(item.amount, item.type) }}</template>
             </span>
+            <div v-if="showActions" class="flow-actions">
+              <button v-if="item.type !== 'TRANSFER'" class="icon-button" type="button" aria-label="编辑" :disabled="!canEdit" @click="$emit('edit', item)">
+                <Pencil />
+              </button>
+              <button class="icon-button" type="button" aria-label="删除" :disabled="!canEdit" @click="$emit('remove', item)">
+                <Trash2 />
+              </button>
+            </div>
           </div>
-        </div>
-        <div class="flow-side">
-          <span class="flow-amount" :class="{ income: item.type === 'INCOME', transfer: item.type === 'TRANSFER' }">
-            <template v-if="item.type === 'TRANSFER'">⇄ {{ formatPlainMoney(item.amount) }}</template>
-            <template v-else>{{ item.type === 'INCOME' ? '+' : '-' }}{{ formatPlainMoney(item.amount) }}</template>
-          </span>
-          <div v-if="showActions" class="flow-actions">
-            <button v-if="item.type !== 'TRANSFER'" class="icon-button" type="button" aria-label="编辑" :disabled="!canEdit" @click="$emit('edit', item)">
-              <Pencil />
-            </button>
-            <button class="icon-button" type="button" aria-label="删除" :disabled="!canEdit" @click="$emit('remove', item)">
-              <Trash2 />
-            </button>
-          </div>
-        </div>
-      </article>
+        </article>
+      </TransitionGroup>
     </section>
-  </div>
+  </TransitionGroup>
 </template>
 
 <script setup lang="ts">
@@ -47,7 +49,7 @@ import { computed } from 'vue'
 import { Pencil, Trash2 } from 'lucide-vue-next'
 import type { Transaction } from '@/types'
 import { categoryVisual, type CategoryVisual } from '@/utils/categoryIcon'
-import { formatPlainMoney, toNumber } from '@/utils/format'
+import { formatPlainMoney, formatSignedPlainMoney, toNumber } from '@/utils/format'
 
 interface DayGroup {
   date: string
@@ -62,6 +64,8 @@ const props = withDefaults(
     transactions: Transaction[]
     showActions?: boolean
     canEdit?: boolean
+    rowMotion?: { id: number; kind: 'remove' | 'restore' } | null
+    editedRowId?: number | null
   }>(),
   {
     showActions: false,
@@ -130,10 +134,66 @@ function categoryText(item: Transaction): string {
   if (item.type === 'TRANSFER') return '转账'
   return item.parentCategoryName ? `${item.parentCategoryName} / ${item.category}` : item.category || '未分类'
 }
+
+function motionFor(id: number): 'remove' | 'restore' | undefined {
+  if (props.rowMotion?.id === id) return props.rowMotion.kind
+}
+
+function enterMutation(element: Element, done: () => void): void {
+  animateMutation(element as HTMLElement, 'restore', done)
+}
+
+function leaveMutation(element: Element, done: () => void): void {
+  animateMutation(element as HTMLElement, 'remove', done)
+}
+
+function animateMutation(element: HTMLElement, kind: 'remove' | 'restore', done: () => void): void {
+  if (element.dataset.rowMotion !== kind || typeof element.animate !== 'function' || window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    done()
+    return
+  }
+  const hidden = { opacity: 0, transform: `translateY(${kind === 'remove' ? -4 : 4}px)` }
+  const visible = { opacity: 1, transform: 'translateY(0)' }
+  if (kind === 'remove') element.inert = true
+  const animation = element.animate(kind === 'remove' ? [visible, hidden] : [hidden, visible], {
+    duration: window.matchMedia('(max-width: 820px)').matches ? 150 : 100,
+    easing: 'ease-out'
+  })
+  void animation.finished.then(done, done)
+}
 </script>
 
 <style scoped>
+.flow-list:empty {
+  display: none;
+}
+
 .flow-amount.transfer {
   color: var(--color-muted, #95876f);
+}
+
+.flow-item[data-row-edited] {
+  position: relative;
+  isolation: isolate;
+}
+
+.flow-item[data-row-edited]::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background: var(--color-primary-soft);
+  box-shadow: inset 3px 0 var(--color-primary);
+  animation: edited-row-highlight 900ms ease-out both;
+}
+
+@keyframes edited-row-highlight {
+  from, 42% { opacity: 1; }
+  to { opacity: 0; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .flow-item[data-row-edited]::before { animation: none; }
 }
 </style>

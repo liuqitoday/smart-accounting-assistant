@@ -382,9 +382,15 @@ public class TransactionService {
      */
     @Transactional(readOnly = true)
     public Optional<TransactionDto> getTransactionById(Long id, Long ledgerId) {
+        return getTransactionById(id, ledgerId, false);
+    }
+
+    /** Returns a transaction in the ledger, optionally including soft-deleted rows. */
+    @Transactional(readOnly = true)
+    public Optional<TransactionDto> getTransactionById(Long id, Long ledgerId, boolean includeDeleted) {
         logger.debug("根据ID获取交易记录: {} (ledger={})", id, ledgerId);
         return transactionRepository.findById(id)
-                .filter(t -> ledgerId.equals(t.getLedgerId()))
+                .filter(t -> ledgerId.equals(t.getLedgerId()) && (includeDeleted || t.getDeletedAt() == null))
                 .map(transactionMapper::toDto);
     }
 
@@ -412,7 +418,7 @@ public class TransactionService {
             applyAccount(existingTransaction, request.getAccountId(), ledgerId);
             if (updatedTags != null) existingTransaction.setTags(updatedTags);
             existingTransaction.setCounterAccountId(null);
-            Transaction savedTransaction = transactionRepository.save(existingTransaction);
+            Transaction savedTransaction = transactionRepository.saveAndFlush(existingTransaction);
             logger.info("交易记录更新成功: {}", savedTransaction);
             return transactionMapper.toDto(savedTransaction);
         });
@@ -523,11 +529,19 @@ public class TransactionService {
     @Transactional(readOnly = true)
     public PageResponseDto<TransactionDto> queryAnalysisTransactions(Long ledgerId,
             com.liuqitech.accountingassistant.dto.analysis.NormalizedAnalysisQuery query, Pageable pageable) {
+        return queryAnalysisTransactions(ledgerId, query, pageable, false, false);
+    }
+
+    /** Paginated analysis/MCP details with explicit soft-delete scope. */
+    @Transactional(readOnly = true)
+    public PageResponseDto<TransactionDto> queryAnalysisTransactions(Long ledgerId,
+            com.liuqitech.accountingassistant.dto.analysis.NormalizedAnalysisQuery query, Pageable pageable,
+            boolean includeDeleted, boolean onlyDeleted) {
         var filters = query.filters();
         validateQueryFilters(ledgerId, filters.accountId(), filters.minAmount(), filters.maxAmount());
         Specification<Transaction> spec = TransactionSpecifications.buildQuery(ledgerId, null, query.transactionType(),
                 query.period().start(), query.period().end(), filters.tagIds(), null, filters.categoryId(),
-                filters.accountId(), filters.merchant(), filters.minAmount(), filters.maxAmount())
+                filters.accountId(), filters.merchant(), filters.minAmount(), filters.maxAmount(), includeDeleted, onlyDeleted)
                 .and(TransactionSpecifications.analysisKeyword(filters.keyword()));
         return toPageResponse(transactionRepository.findAll(spec, pageable));
     }

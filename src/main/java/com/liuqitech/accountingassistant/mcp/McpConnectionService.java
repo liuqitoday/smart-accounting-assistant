@@ -41,7 +41,7 @@ public class McpConnectionService {
     public record Issued(Connection connection, String token) {}
     public record CallLog(String id, String toolName, Long ledgerId, String requestId,
                           Long transactionId, String outcome, String errorCode,
-                          Instant createdAt, long durationMs) {}
+                          Instant createdAt, long durationMs, String beforeJson, String afterJson) {}
 
     @Transactional(readOnly = true)
     public List<Connection> list(String username) {
@@ -131,11 +131,18 @@ public class McpConnectionService {
     @Transactional
     public void record(McpCaller caller, String tool, Long ledgerId, String requestId,
                        Long transactionId, String outcome, String errorCode, long durationMs) {
+        record(caller, tool, ledgerId, requestId, transactionId, outcome, errorCode, durationMs, null, null);
+    }
+
+    @Transactional
+    public void record(McpCaller caller, String tool, Long ledgerId, String requestId,
+                       Long transactionId, String outcome, String errorCode, long durationMs,
+                       String beforeJson, String afterJson) {
         jdbc.update("INSERT INTO mcp_call_logs "
-                        + "(id, connection_id, ledger_id, tool_name, request_id, transaction_id, outcome, error_code, created_at, duration_ms) "
-                        + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                        + "(id, connection_id, ledger_id, tool_name, request_id, transaction_id, outcome, error_code, created_at, duration_ms, before_json, after_json) "
+                        + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 UUID.randomUUID().toString(), caller.connectionId(), ledgerId, tool, requestId,
-                transactionId, outcome, errorCode, System.currentTimeMillis(), durationMs);
+                transactionId, outcome, errorCode, System.currentTimeMillis(), durationMs, beforeJson, afterJson);
         jdbc.update("UPDATE mcp_connections SET last_used_at = ? WHERE id = ?", System.currentTimeMillis(), caller.connectionId());
     }
 
@@ -147,13 +154,13 @@ public class McpConnectionService {
                         rs.getObject("ledger_id") == null ? null : rs.getLong("ledger_id"), rs.getString("request_id"),
                         rs.getObject("transaction_id") == null ? null : rs.getLong("transaction_id"),
                         rs.getString("outcome"), rs.getString("error_code"), Instant.ofEpochMilli(rs.getLong("created_at")),
-                        rs.getLong("duration_ms")), id);
+                        rs.getLong("duration_ms"), rs.getString("before_json"), rs.getString("after_json")), id);
     }
 
     @Scheduled(cron = "${app.mcp.cleanup-cron:0 30 3 * * *}", zone = "Asia/Shanghai")
     @Transactional
     public void cleanLogs() {
-        jdbc.update("DELETE FROM mcp_call_logs WHERE outcome <> 'CREATED' AND created_at < ?",
+        jdbc.update("DELETE FROM mcp_call_logs WHERE outcome NOT IN ('CREATED','UPDATED','DELETED','RESTORED') AND created_at < ?",
                 Instant.now().minus(90, ChronoUnit.DAYS).toEpochMilli());
     }
 

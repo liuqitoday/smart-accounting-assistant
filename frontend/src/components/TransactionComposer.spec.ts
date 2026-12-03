@@ -45,7 +45,9 @@ function account(id: number, overrides: Partial<AccountOption> = {}): AccountOpt
 describe('文字解析草稿与异步体验', () => {
   it('解析后收起原文，修改和收起保留核对结果，重新解析才应用新原文', async () => {
     const wrapper = render([], true)
+    const source = wrapper.get('.composer-source').element
     await parse(wrapper)
+    expect(wrapper.get('.composer-source').element).toBe(source)
     expect(wrapper.get('#transactionText').isVisible()).toBe(false)
     expect(wrapper.get('.composer-source-summary').text()).toContain('午饭 25 元')
     expect(wrapper.find('.composer-source-hint').exists()).toBe(false)
@@ -88,14 +90,18 @@ describe('文字解析草稿与异步体验', () => {
     expect(wrapper.text()).toContain('识别暂不可用')
     expect((wrapper.get('#transactionText').element as HTMLTextAreaElement).value).toBe('晚饭 30 元')
   })
-  it('分类加载完且按钮启用后再恢复焦点，后台解析完成不抢焦点', async () => {
+  it('解析完成后聚焦核对标题，不等待分类；后台解析完成不抢焦点', async () => {
     let finishCategories!: (value: unknown[]) => void
     listCategories.mockReturnValue(new Promise(done => { finishCategories = done }))
     const wrapper = render([], true)
     await parse(wrapper)
-    expect(wrapper.get('.composer-source-summary button').attributes('disabled')).toBeDefined()
+    expect(document.activeElement).toBe(wrapper.get('#composer-review-title').element)
+    expect(wrapper.get('.record-save-actions button').attributes('disabled')).toBeDefined()
+    await wrapper.get('form').trigger('submit')
+    expect(submit).not.toHaveBeenCalled()
     finishCategories([]); await flushPromises()
-    expect(document.activeElement).toBe(wrapper.get('.composer-source-summary button').element)
+    expect(wrapper.get('.record-save-actions button').attributes('disabled')).toBeUndefined()
+    expect(document.activeElement).toBe(wrapper.get('#composer-review-title').element)
     await wrapper.get('.composer-source-summary button').trigger('click')
     let finishParse!: (result: TransactionParseResponse) => void
     parseOnly.mockImplementationOnce(() => new Promise(done => { finishParse = done }))
@@ -136,15 +142,18 @@ describe('文字解析草稿与异步体验', () => {
   it('取消请求保留输入并忽略迟到结果', async () => {
     let resolve!: (result: TransactionParseResponse) => void
     parseOnly.mockImplementationOnce(() => new Promise(done => { resolve = done }))
-    const wrapper = render()
+    const wrapper = render([], true)
     await parse(wrapper)
     const signal = parseOnly.mock.calls[0][1] as AbortSignal
-    await wrapper.findAll('button').find(button => button.text() === '取消解析')!.trigger('click')
+    const cancel = wrapper.findAll('button').find(button => button.text() === '取消解析')!
+    cancel.element.focus()
+    await cancel.trigger('click')
     resolve(parsed())
     await flushPromises()
     expect(signal.aborted).toBe(true)
     expect(wrapper.find('#parsed-amount').exists()).toBe(false)
     expect((wrapper.get('#transactionText').element as HTMLTextAreaElement).value).toBe('午饭 25 元')
+    expect(document.activeElement).toBe(wrapper.get('#transactionText').element)
   })
   it('重建组件恢复输入和结果，标签与交易一次保存，失败重试复用key', async () => {
     submit.mockRejectedValue(new Error('保存暂不可用'))

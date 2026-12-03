@@ -1,15 +1,17 @@
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { reactive } from 'vue'
+import { useConfirmHost } from '@/composables/useConfirm'
 import { useLedgerStore } from '@/stores/ledger'
 import type { Category, Ledger, PageResponse, Transaction } from '@/types'
+import { lockBodyScroll, unlockBodyScroll } from '@/utils/modalScrollLock'
 
-const api = vi.hoisted(() => ({ list: vi.fn(), detail: vi.fn(), categories: vi.fn(), update: vi.fn(), updateTags: vi.fn() }))
+const api = vi.hoisted(() => ({ list: vi.fn(), detail: vi.fn(), categories: vi.fn(), update: vi.fn(), updateTags: vi.fn(), remove: vi.fn(), restore: vi.fn() }))
 const route = reactive({ name: 'transactions', query: {} as Record<string, string> })
 const push = vi.fn(async ({ query }: { query: Record<string, string> }) => { route.query = query })
 vi.mock('vue-router', () => ({ useRoute: () => route, useRouter: () => ({ push }) }))
 vi.mock('@/api', () => ({
-  transactionsApi: { list: api.list, get: api.detail, update: api.update, updateTags: api.updateTags },
+  transactionsApi: { list: api.list, get: api.detail, update: api.update, updateTags: api.updateTags, delete: api.remove, restore: api.restore },
   categoriesApi: { list: api.categories },
   accountsApi: { options: vi.fn().mockResolvedValue([]) },
   tagsApi: { list: vi.fn().mockResolvedValue([]) }
@@ -23,7 +25,14 @@ const stubs = {
   CategorySelector: { template: '<div />' },
   TagSelector: { template: '<div />' },
   RecurringBillsModal: { template: '<div />' },
-  TransactionFlow: { props: ['transactions'], emits: ['edit'], template: '<div class="test-flow"><span v-for="item in transactions" :key="item.id">{{ item.description }}</span><button @click="$emit(\'edit\', transactions[0])">编辑首笔</button></div>' }
+  TransactionFlow: {
+    props: ['transactions', 'canEdit', 'editedRowId'],
+    emits: ['edit', 'remove'],
+    template: `<div class="test-flow"><div v-for="item in transactions" :key="item.id" :data-transaction-id="item.id" :data-row-edited="item.id === editedRowId ? '' : undefined">
+      {{ item.description }}<button :disabled="!canEdit" @click="$emit('edit', item)">编辑</button>
+      <button class="test-delete" :disabled="!canEdit" @click="$emit('remove', item)">删除</button>
+    </div></div>`
+  }
 }
 function deferred<T>() {
   let resolve!: (value: T) => void
@@ -38,9 +47,10 @@ function page(description: string, number = 0): PageResponse<Transaction> {
   return { content: [transaction(number + 1, description)], number, size: 20, totalElements: 40, totalPages: 2, first: number === 0, last: number === 1 }
 }
 const categories: Category[] = [{ id: 1, name: '餐饮', level: 1, type: 'EXPENSE' }]
-function mountView() { return mount(TransactionsView, { global: { stubs } }) }
+function mountView() { return mount(TransactionsView, { attachTo: document.body, global: { stubs } }) }
 
 enableAutoUnmount(afterEach)
+afterEach(() => vi.useRealTimers())
 beforeEach(() => {
   vi.clearAllMocks()
   route.name = 'transactions'
@@ -49,6 +59,8 @@ beforeEach(() => {
   api.categories.mockReset().mockResolvedValue(categories)
   api.detail.mockReset().mockResolvedValue(transaction(1, '详情账单'))
   api.update.mockReset().mockResolvedValue(transaction(1))
+  api.remove.mockReset().mockResolvedValue(undefined)
+  api.restore.mockReset().mockResolvedValue(undefined)
   useLedgerStore().state.activeLedger = { id: 1, name: '测试账本', myRole: 'OWNER' } as Ledger
   window.matchMedia = vi.fn().mockReturnValue({ matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn() })
 })
@@ -63,7 +75,8 @@ describe('TransactionsView responsive data flow', () => {
     route.query = { keyword: '旧查询' }
     await flushPromises()
     expect(wrapper.find('.test-flow').text()).toContain('原来的账单')
-    expect(wrapper.text()).toContain('正在更新账单')
+    expect(wrapper.get('.flow-summary').text()).toBe('正在更新账单，当前显示：全部账单')
+    expect(wrapper.get('.test-delete').attributes('disabled')).toBeDefined()
     route.query = { keyword: '最新查询' }
     await flushPromises()
     newer.resolve(page('新结果'))
@@ -71,6 +84,8 @@ describe('TransactionsView responsive data flow', () => {
     older.resolve(page('过时结果'))
     await flushPromises()
     expect(wrapper.find('.test-flow').text()).toContain('新结果')
+    expect(wrapper.get('.flow-summary').text()).toBe('关键词：最新查询')
+    expect(wrapper.get('.test-delete').attributes('disabled')).toBeUndefined()
     expect(wrapper.text()).not.toContain('过时结果')
   })
 
@@ -82,14 +97,42 @@ describe('TransactionsView responsive data flow', () => {
     await flushPromises()
     expect(push).toHaveBeenLastCalledWith({ name: 'transactions', query: { keyword: '午餐' } })
     expect(api.list).toHaveBeenLastCalledWith(expect.objectContaining({ keyword: '午餐', page: 0 }))
+    await wrapper.find('#transaction-search').setValue('尚未提交')
+    const heading = wrapper.get('.flow-toolbar h2').element
+    const scrollIntoView = vi.fn()
+    Object.assign(heading, { scrollIntoView })
     const next = wrapper.findAll('button').find(button => button.text() === '下一页')!
     await next.trigger('click')
     await flushPromises()
     expect(push).toHaveBeenLastCalledWith({ name: 'transactions', query: { keyword: '午餐', page: '1' } })
+    expect(document.activeElement).toBe(heading)
+    expect(scrollIntoView).toHaveBeenCalledWith({ block: 'start' })
     route.query = { keyword: '浏览器返回', page: '0', sort: 'asc' }
     await flushPromises()
     expect((wrapper.find('#transaction-search').element as HTMLInputElement).value).toBe('浏览器返回')
     expect(api.list).toHaveBeenLastCalledWith(expect.objectContaining({ keyword: '浏览器返回', page: 0, sort: 'transactionDate,asc' }))
+  })
+
+  it('returns mobile focus to the collapsed filter control and shows applied conditions', async () => {
+    vi.mocked(window.matchMedia).mockReturnValue({ matches: true, addEventListener: vi.fn(), removeEventListener: vi.fn() } as unknown as MediaQueryList)
+    const wrapper = mountView()
+    await flushPromises()
+    const toggle = wrapper.get<HTMLButtonElement>('.filter-toggle')
+    await toggle.trigger('click')
+    const search = wrapper.get<HTMLInputElement>('#transaction-search')
+    await search.setValue('午饭')
+    search.element.focus()
+    const composing = new KeyboardEvent('keydown', { key: 'Enter', isComposing: true, cancelable: true })
+    expect(search.element.dispatchEvent(composing)).toBe(true)
+    expect(push).not.toHaveBeenCalled()
+    expect(toggle.attributes('aria-expanded')).toBe('true')
+    const submit = new KeyboardEvent('keydown', { key: 'Enter', cancelable: true })
+    expect(search.element.dispatchEvent(submit)).toBe(false)
+    await flushPromises()
+    expect(document.activeElement).toBe(toggle.element)
+    expect(toggle.attributes('aria-expanded')).toBe('false')
+    expect(toggle.text()).toContain('1 项')
+    expect(wrapper.get('.flow-summary').text()).toContain('关键词：午饭')
   })
 
   it('shows a retry instead of presenting a failed initial request as an empty ledger', async () => {
@@ -126,6 +169,74 @@ describe('TransactionsView responsive data flow', () => {
     expect(api.updateTags).not.toHaveBeenCalled()
   })
 
+  it('calls out only the edited row once the fresh list and modal exit are ready', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    const scrollTo = vi.spyOn(window, 'scrollTo').mockImplementation(() => {})
+    const result = { ...page('已编辑账单'), content: [transaction(1, '已编辑账单'), transaction(2)] }
+    const refreshed = deferred<PageResponse<Transaction>>()
+    const wrapper = mountView()
+    await flushPromises()
+    const edit = wrapper.get<HTMLButtonElement>('.test-flow button')
+    edit.element.focus()
+    await edit.trigger('click')
+    lockBodyScroll()
+    try {
+      await flushPromises()
+      api.list.mockReturnValueOnce(refreshed.promise)
+      await wrapper.get('form').trigger('submit')
+      await flushPromises()
+      expect(wrapper.get('.transaction-notice').text()).toBe('交易记录已更新。')
+      expect(wrapper.find('[data-row-edited]').exists()).toBe(false)
+      refreshed.resolve(result)
+      await flushPromises()
+      expect(wrapper.find('[data-row-edited]').exists()).toBe(false)
+    } finally {
+      unlockBodyScroll()
+      scrollTo.mockRestore()
+    }
+    await flushPromises()
+    expect(wrapper.findAll('[data-row-edited]').map(row => row.attributes('data-transaction-id'))).toEqual(['1'])
+    expect(wrapper.get('[data-row-edited]').text()).toContain('已编辑账单')
+    expect(document.activeElement).toBe(edit.element)
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(wrapper.find('[data-row-edited]').exists()).toBe(false)
+    api.list.mockResolvedValueOnce(result)
+    window.dispatchEvent(new Event('app:data-changed'))
+    await flushPromises()
+    expect(wrapper.find('[data-row-edited]').exists()).toBe(false)
+  })
+
+  it.each(['missing', 'failed'] as const)('does not highlight an edited row when the refreshed result is %s', async scenario => {
+    const wrapper = mountView()
+    await flushPromises()
+    await wrapper.get('.test-flow button').trigger('click')
+    await flushPromises()
+    if (scenario === 'failed') api.list.mockRejectedValueOnce(new Error('offline'))
+    else api.list.mockResolvedValueOnce({ ...page('账单已不匹配'), content: [transaction(2)] })
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+    expect(wrapper.get('.transaction-notice').text()).toBe('交易记录已更新。')
+    expect(wrapper.find('[data-row-edited]').exists()).toBe(false)
+  })
+
+  it('does not replay a save highlight after leaving and returning to the same query', async () => {
+    const wrapper = mountView()
+    await flushPromises()
+    await wrapper.get('.test-flow button').trigger('click')
+    await flushPromises()
+    const saved = deferred<Transaction>()
+    api.update.mockReturnValueOnce(saved.promise)
+    await wrapper.get('form').trigger('submit')
+    route.query = { keyword: '切换查询' }
+    await flushPromises()
+    route.query = {}
+    await flushPromises()
+    saved.resolve(transaction(1, '编辑成功'))
+    await flushPromises()
+    expect(wrapper.get('.transaction-notice').text()).toBe('交易记录已更新。')
+    expect(wrapper.find('[data-row-edited]').exists()).toBe(false)
+  })
+
   it('does not apply unsubmitted filter text during background refresh', async () => {
     const wrapper = mountView()
     await flushPromises()
@@ -134,5 +245,65 @@ describe('TransactionsView responsive data flow', () => {
     await flushPromises()
     expect(api.list).toHaveBeenLastCalledWith(expect.objectContaining({ keyword: undefined }))
     expect((wrapper.find('#transaction-search').element as HTMLInputElement).value).toBe('尚未查询')
+  })
+
+  it('offers focused undo outside the list, then restores the matching row and its focus', async () => {
+    const initialPage = page('原来的账单')
+    const wrapper = mountView()
+    await flushPromises()
+    api.list.mockResolvedValueOnce({ ...initialPage, content: [] }).mockResolvedValueOnce(initialPage)
+    const remove = wrapper.get<HTMLButtonElement>('.test-delete')
+    remove.element.focus()
+    await remove.trigger('click')
+    useConfirmHost().settle(true)
+    await flushPromises()
+    expect(api.remove).toHaveBeenCalledWith(1)
+    expect(wrapper.find('[data-transaction-id="1"]').exists()).toBe(false)
+    const undo = wrapper.get<HTMLButtonElement>('.transaction-notice button')
+    expect(undo.attributes('aria-label')).toBe('撤销删除「原来的账单」')
+    expect(document.activeElement).toBe(undo.element)
+    expect(wrapper.get('.mutation-announcement').text()).toContain('5 秒内可撤销')
+    await undo.trigger('click')
+    await flushPromises()
+    expect(api.restore).toHaveBeenCalledWith(1)
+    expect(wrapper.get('.transaction-notice').text()).toBe('已恢复「原来的账单」。')
+    expect(document.activeElement).toBe(wrapper.get('[data-transaction-id="1"] button').element)
+  })
+
+  it('keeps a pending deletion undo when another row is edited', async () => {
+    api.list.mockResolvedValueOnce({ ...page('原来的账单'), content: [transaction(1), transaction(2)] })
+    const wrapper = mountView()
+    await flushPromises()
+    await wrapper.get('[data-transaction-id="2"] .test-delete').trigger('click')
+    useConfirmHost().settle(true)
+    await flushPromises()
+    await wrapper.get('[data-transaction-id="1"] button').trigger('click')
+    await flushPromises()
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+    const undo = wrapper.get('.transaction-notice button')
+    expect(undo.attributes('aria-label')).toBe('撤销删除「账单2」')
+    expect(wrapper.get('.transaction-notice').text()).toContain('交易记录已更新。')
+    await undo.trigger('click')
+    await flushPromises()
+    expect(api.restore).toHaveBeenCalledWith(2)
+  })
+
+  it('expires undo after five seconds without waiting for a delayed list refresh', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    const wrapper = mountView()
+    await flushPromises()
+    const refresh = deferred<PageResponse<Transaction>>()
+    api.list.mockReturnValueOnce(refresh.promise)
+    await wrapper.get('.test-delete').trigger('click')
+    useConfirmHost().settle(true)
+    await flushPromises()
+    await vi.advanceTimersByTimeAsync(4999)
+    expect(wrapper.find('.transaction-notice button').exists()).toBe(true)
+    await vi.advanceTimersByTimeAsync(1)
+    expect(wrapper.find('.transaction-notice').exists()).toBe(false)
+    expect(wrapper.get('.mutation-announcement').text()).toBe('')
+    refresh.resolve({ ...page('原来的账单'), content: [] })
+    await flushPromises()
   })
 })

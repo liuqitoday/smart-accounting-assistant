@@ -1,5 +1,5 @@
 <template>
-  <UiModal keep-mounted :model-value="recording.state.open" title="记一笔" size="lg" @update:model-value="requestClose">
+  <UiModal keep-mounted :model-value="recording.state.open" title="记一笔" size="lg" variant="record" @update:model-value="requestClose">
     <div class="record-sheet">
       <div class="pill-tabs record-modes" role="tablist" aria-label="记账方式">
         <button v-for="mode in modes" :id="`record-tab-${mode.value}`" :key="mode.value" type="button" role="tab"
@@ -22,12 +22,19 @@
       <p v-else-if="recording.state.mode === 'image'" class="message info">截图识别暂不可用，可以使用文字或手动记账。</p>
     </div>
   </UiModal>
-  <Transition name="toast"><div v-if="recording.state.notice" class="record-notice" role="status" aria-live="polite"><CheckCircle2 aria-hidden="true" />{{ recording.state.notice }}</div></Transition>
+  <div class="record-notice-region" role="status" aria-live="polite" aria-atomic="true">
+    <Transition name="record-notice">
+      <div v-if="recording.state.notice" class="record-notice" :class="{ queued: recording.state.notice.queued }">
+        <component :is="recording.state.notice.queued ? CloudUpload : CheckCircle2" aria-hidden="true" />
+        {{ recording.state.notice.text }}
+      </div>
+    </Transition>
+  </div>
 </template>
 
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
-import { CheckCircle2, ImagePlus, PencilLine, Sparkles } from 'lucide-vue-next'
+import { CheckCircle2, CloudUpload, ImagePlus, PencilLine, Sparkles } from 'lucide-vue-next'
 import UiModal from '@/components/UiModal.vue'
 import ManualTransactionModal from '@/components/ManualTransactionModal.vue'
 import ImageTransactionModal from '@/components/ImageTransactionModal.vue'
@@ -82,6 +89,19 @@ function onSaved(result: { queued: boolean } | undefined, close: boolean): void 
 .record-modes { display: flex; width: 100%; }
 .record-modes button { display: inline-flex; flex: 1; justify-content: center; align-items: center; gap: 7px; min-width: 0; min-height: 44px; padding: 8px 10px; white-space: nowrap; }
 .record-modes svg { flex: none; width: 18px; height: 18px; }
-.record-notice { position: fixed; z-index: 1500; left: 50%; bottom: calc(94px + env(safe-area-inset-bottom)); transform: translateX(-50%); display: flex; align-items: center; gap: 9px; width: max-content; max-width: calc(100vw - 32px); padding: 13px 18px; color: var(--color-text); background: var(--color-surface); border: 1px solid var(--color-border); border-radius: var(--radius-md); box-shadow: var(--shadow-soft); }
-.record-notice svg { width: 20px; height: 20px; color: var(--color-success); }
+.record-notice-region { position: fixed; z-index: 1500; left: 50%; bottom: calc(94px + env(safe-area-inset-bottom)); transform: translateX(-50%); pointer-events: none; }
+.record-notice { display: flex; align-items: center; gap: 9px; width: max-content; max-width: calc(100vw - 32px); padding: 13px 18px; color: var(--color-text); background: var(--color-surface); border: 1px solid var(--color-border); border-radius: var(--radius-md); box-shadow: var(--shadow-soft); }
+.record-notice svg { flex: none; width: 20px; height: 20px; color: var(--color-success); }
+.record-notice.queued svg { color: var(--color-primary-text); }
+.record-notice-enter-active, .record-notice-leave-active { transition: opacity 120ms var(--modal-ease), transform 120ms var(--modal-ease); }
+.record-notice-leave-active { transition-duration: 96ms; }
+.record-notice-enter-from, .record-notice-leave-to { opacity: 0; transform: translateY(6px); }
+@media (max-width: 820px) {
+  .record-notice-enter-active { transition-duration: 180ms; }
+  .record-notice-leave-active { transition-duration: 144ms; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .record-notice-enter-active, .record-notice-leave-active { transition: none; }
+  .record-notice-enter-from, .record-notice-leave-to { opacity: 1; transform: none; }
+}
 </style>

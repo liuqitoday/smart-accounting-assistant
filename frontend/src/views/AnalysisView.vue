@@ -32,7 +32,7 @@
       </div>
 
       <!-- 消息流 -->
-      <div v-else class="message-flow">
+      <div v-else ref="messageFlow" class="message-flow">
         <button
           v-if="hasMore"
           class="button ghost compact load-more"
@@ -45,7 +45,10 @@
           v-for="msg in messages"
           :key="msg.id"
           :message="msg"
+          :class="{ 'reply-arrival': arrivingReplyId === msg.id }"
           :data-message-id="msg.id"
+          @animationend.self="clearReplyArrival(msg.id)"
+          @animationcancel.self="clearReplyArrival(msg.id)"
           @follow-up="askQuestion"
           @open-transactions="openTransactions"
         />
@@ -118,9 +121,12 @@ import { parseAnalysisPayload } from '@/utils/analysisPayload'
 import { defaultAnalysisExamples, toTransactionQuery, type TransactionDeepLinkFilters } from '@/utils/transactionQuery'
 
 const PAGE_SIZE = 20
+const FOLLOW_DISTANCE = 70
 
 const router = useRouter()
 const messages = ref<AnalysisMessage[]>([])
+const messageFlow = ref<HTMLElement | null>(null)
+const arrivingReplyId = ref<number | null>(null)
 const { draft, clear: clearDraft } = useDraft('analysis-question', { question: '' })
 const input = computed({ get: () => draft.value.question, set: value => { draft.value.question = value } })
 const composing = ref(false)
@@ -168,7 +174,10 @@ useDataRefresh(async () => {
   if (!historyLoaded && !loadingHistory.value) await loadFirstPage()
 })
 onActivated(() => { active = true })
-onDeactivated(() => { active = false })
+onDeactivated(() => {
+  active = false
+  arrivingReplyId.value = null
+})
 onBeforeUnmount(() => {
   active = false
   destroyed = true
@@ -185,11 +194,12 @@ async function loadFirstPage(): Promise<void> {
     const history = [...result.content].reverse()
     const historyIds = new Set(history.map(item => item.id))
     const localOrNewer = messages.value.filter(item => item.id < 0 || !historyIds.has(item.id))
-    messages.value = [...history, ...localOrNewer]
-    page.value = 0
-    hasMore.value = !result.last
-    historyLoaded = true
-    if (!loading.value) scrollToBottom()
+    updateChat(() => {
+      messages.value = [...history, ...localOrNewer]
+      page.value = 0
+      hasMore.value = !result.last
+      historyLoaded = true
+    })
   } catch (error) {
     historyError.value = true
     showError(error, '聊天记录加载失败')
@@ -202,11 +212,10 @@ async function loadMore(): Promise<void> {
   if (loadingHistory.value || !hasMore.value) return
   loadingHistory.value = true
   try {
-    const firstMessage = document.querySelector<HTMLElement>('[data-message-id]')
-    const firstId = firstMessage?.dataset.messageId
-    const firstTop = firstMessage?.getBoundingClientRect().top
     const result = await analysisApi.messages(page.value + 1, PAGE_SIZE)
     if (destroyed) return
+    const anchor = active ? messageFlow.value?.querySelector<HTMLElement>('[data-message-id]') : null
+    const previousTop = anchor?.getBoundingClientRect().top
     // 发新消息后服务端按页码分页会整体后移（offset 漂移），下一页可能重现已展示的消息：
     // 前插前按 id 去重，避免同一条消息渲染两次（key 重复）。本地失败气泡为负 id，不会与服务端 id 冲突。
     const existingIds = new Set(messages.value.map(item => item.id))
@@ -215,9 +224,9 @@ async function loadMore(): Promise<void> {
     page.value += 1
     hasMore.value = !result.last
     await nextTick()
-    if (active && firstId && firstTop != null) {
-      const anchor = document.querySelector<HTMLElement>(`[data-message-id="${firstId}"]`)
-      if (anchor) window.scrollTo({ top: window.scrollY + anchor.getBoundingClientRect().top - firstTop })
+    if (active && anchor && previousTop != null && messageFlow.value?.contains(anchor)) {
+      const shift = anchor.getBoundingClientRect().top - previousTop
+      if (Math.abs(shift) >= 1) window.scrollTo({ top: window.scrollY + shift, behavior: 'instant' })
     }
   } catch (error) {
     showError(error, '聊天记录加载失败')
@@ -263,46 +272,58 @@ function retryLast(): void {
 function askQuestion(question: string): void {
   if (loading.value || clearing.value) return
   lastQuestion.value = question
-  if (input.value.trim() === question) clearDraft()
-  clearBanner()
-  loading.value = true
-  loadingPhase.value = 'AI 正在分析账本...'
+  updateChat(() => {
+    if (input.value.trim() === question) clearDraft()
+    clearBanner()
+    loading.value = true
+    loadingPhase.value = 'AI 正在分析账本...'
 
-  messages.value.push({
-    id: localId--,
-    role: 'USER',
-    content: question,
-    status: 'OK',
-    createdAt: new Date().toISOString()
+    messages.value.push({
+      id: localId--,
+      role: 'USER',
+      content: question,
+      status: 'OK',
+      createdAt: new Date().toISOString()
+    })
   })
 
   clearPhaseTimers()
   phaseTimers = [
-    window.setTimeout(() => { if (loading.value) loadingPhase.value = '分析仍在继续，可以先查看其他页面。' }, 8000)
+    window.setTimeout(() => {
+      if (loading.value) updateChat(() => { loadingPhase.value = '分析仍在继续，可以先查看其他页面。' })
+    }, 8000)
   ]
-  scrollToBottom()
 
-  void analysisApi.chat(question)
-    .then(response => {
-      if (destroyed) return
-      replaceOptimisticUser(question, response.userMessage)
-      messages.value.push(response.assistantMessage)
-    })
-    .catch((error: unknown) => {
-      if (destroyed) return
-      messages.value.push({
+  void analysisApi.chat(question).then(
+    response => finishQuestion(question, response.assistantMessage, response.userMessage),
+    (error: unknown) => {
+      finishQuestion(question, {
         id: localId--,
         role: 'ASSISTANT',
         content: classifyChatError(error),
         status: 'FAILED',
         createdAt: new Date().toISOString()
       })
-    })
-    .finally(() => {
-      clearPhaseTimers()
-      loading.value = false
-      scrollToBottom()
-    })
+    }
+  )
+}
+
+async function finishQuestion(question: string, reply: AnalysisMessage, user?: AnalysisMessage): Promise<void> {
+  await nextTick()
+  if (destroyed) return
+  clearPhaseTimers()
+  updateChat(() => {
+    if (user) replaceOptimisticUser(question, user)
+    if (active && reply.status === 'OK' && !window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) {
+      arrivingReplyId.value = reply.id
+    }
+    messages.value.push(reply)
+    loading.value = false
+  })
+}
+
+function clearReplyArrival(id: number): void {
+  if (arrivingReplyId.value === id) arrivingReplyId.value = null
 }
 
 function replaceOptimisticUser(question: string, serverMessage: AnalysisMessage): void {
@@ -331,12 +352,16 @@ function clearPhaseTimers(): void {
   phaseTimers = []
 }
 
-function scrollToBottom(): void {
-  if (!active || destroyed) return
+function updateChat(update: () => void): void {
+  const scroller = document.scrollingElement ?? document.documentElement
+  const shouldFollow = active && !destroyed && scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop <= FOLLOW_DISTANCE
+  update()
+  if (!shouldFollow) return
+
   void nextTick(() => {
-    window.requestAnimationFrame(() => {
-      if (active && !destroyed) window.scrollTo({ top: document.body.scrollHeight })
-    })
+    if (!active || destroyed) return
+    const bottom = scroller.scrollHeight - scroller.clientHeight
+    if (bottom > scroller.scrollTop) window.scrollTo({ top: bottom, behavior: 'instant' })
   })
 }
 
@@ -349,6 +374,7 @@ async function executeClear(): Promise<void> {
   clearing.value = true
   try {
     await analysisApi.clearMessages()
+    arrivingReplyId.value = null
     messages.value = []
     page.value = 0
     hasMore.value = false
@@ -414,6 +440,15 @@ defineExpose({ askQuestion })
   flex-direction: column;
   gap: 16px;
   padding: 20px;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .reply-arrival { animation: analysis-reply-arrival 140ms ease-out; }
+}
+
+@keyframes analysis-reply-arrival {
+  from { opacity: .55; }
+  to { opacity: 1; }
 }
 
 .loading-placeholder {

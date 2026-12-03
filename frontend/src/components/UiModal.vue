@@ -1,6 +1,14 @@
 <template>
   <Teleport to="body">
-    <div v-if="visible || keepMounted" v-show="visible" class="modal-backdrop" @click.self="requestClose">
+    <div
+      v-if="visible || keepMounted"
+      v-show="visible"
+      ref="backdropRef"
+      class="modal-backdrop"
+      :class="{ 'modal-backdrop--record': variant === 'record', 'is-open': isOpen, 'is-closing': isClosing }"
+      @click.self="requestClose"
+      @transitionend.self="onBackdropTransitionEnd"
+    >
       <div
         ref="panelRef"
         class="modal-panel t-modal"
@@ -9,6 +17,7 @@
         aria-modal="true"
         :aria-labelledby="titleId"
         :aria-describedby="subtitle ? subtitleId : undefined"
+        :inert="isClosing ? true : undefined"
         tabindex="-1"
       >
         <div class="modal-header">
@@ -39,11 +48,13 @@ const props = withDefaults(
     title: string
     subtitle?: string
     size?: 'sm' | 'md' | 'lg' | 'xl'
+    variant?: 'dialog' | 'record'
     keepMounted?: boolean
   }>(),
   {
     subtitle: '',
-    size: 'md'
+    size: 'md',
+    variant: 'dialog'
   }
 )
 
@@ -54,6 +65,7 @@ const emit = defineEmits<{
 const visible = ref(props.modelValue)
 const isOpen = ref(false)
 const isClosing = ref(false)
+const backdropRef = ref<HTMLElement | null>(null)
 const panelRef = ref<HTMLElement | null>(null)
 const instanceId = useId().replace(/:/g, '')
 const titleId = `modal-title-${instanceId}`
@@ -95,51 +107,83 @@ onDeactivated(() => {
 })
 
 function requestClose(): void {
-  emit('update:modelValue', false)
+  if (props.modelValue) emit('update:modelValue', false)
 }
 
 function openModal(): void {
   registerModal(instanceId, requestClose)
   clearMotionTimers()
+  const reversing = visible.value && isClosing.value
   if (!visible.value || (!isOpen.value && !isClosing.value)) {
     previousActiveElement = document.activeElement instanceof HTMLElement ? document.activeElement : null
   }
   visible.value = true
   isClosing.value = false
-  isOpen.value = false
+  isOpen.value = reversing
   acquireScrollLock()
   startKeydownListener()
 
   void nextTick(() => {
-    openFrame = window.requestAnimationFrame(() => {
+    if (!props.modelValue) return
+    const reveal = () => {
+      openFrame = undefined
+      if (!props.modelValue) return
       isOpen.value = true
       const panel = panelRef.value
       if (panel && !panel.contains(document.activeElement)) {
         panel.focus({ preventScroll: true })
       }
-    })
+    }
+    if (reversing || reduceMotion()) {
+      reveal()
+      return
+    }
+    if (backdropRef.value) void window.getComputedStyle(backdropRef.value).opacity
+    if (panelRef.value) void window.getComputedStyle(panelRef.value).transform
+    openFrame = window.requestAnimationFrame(reveal)
   })
 }
 
 function closeModal(): void {
-  unregisterModal(instanceId)
   clearMotionTimers()
   if (!visible.value) return
 
+  const wasOpen = isOpen.value
   isOpen.value = false
   isClosing.value = true
-  closeTimer = window.setTimeout(() => {
-    visible.value = false
-    isClosing.value = false
-    stopKeydownListener()
-    releaseScrollLock()
-    restorePreviousFocus()
-  }, cssMs('--modal-close-dur', 150))
+  const closeDuration = props.variant === 'record' ? cssMs('--modal-record-close-dur', 104) : cssMs('--modal-close-dur', 150)
+  if (!wasOpen || reduceMotion() || closeDuration === 0) {
+    finishClose()
+    return
+  }
+  closeTimer = window.setTimeout(finishClose, closeDuration + 32)
+}
+
+function onBackdropTransitionEnd(event: TransitionEvent): void {
+  if (event.propertyName === 'opacity') finishClose()
+}
+
+function finishClose(): void {
+  if (!isClosing.value || props.modelValue) return
+  const shouldRestoreFocus = isTopmostModal()
+  clearMotionTimers()
+  unregisterModal(instanceId)
+  visible.value = false
+  isClosing.value = false
+  stopKeydownListener()
+  releaseScrollLock()
+  if (shouldRestoreFocus) restorePreviousFocus()
+  else previousActiveElement = null
+}
+
+function reduceMotion(): boolean {
+  return window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false
 }
 
 function handleKeydown(event: KeyboardEvent): void {
-  if (!isTopmostModal()) return
+  if (event.defaultPrevented || event.isComposing || !isTopmostModal()) return
   if (event.key === 'Escape') {
+    if (event.repeat) return
     event.preventDefault()
     event.stopPropagation()
     requestClose()
@@ -153,7 +197,7 @@ function handleKeydown(event: KeyboardEvent): void {
     panel.querySelectorAll<HTMLElement>(
       'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
     )
-  ).filter(element => element.getAttribute('aria-hidden') !== 'true' && element.offsetParent !== null)
+  ).filter(element => element.tabIndex >= 0 && !element.closest('[inert], [aria-hidden="true"]') && element.offsetParent !== null)
 
   if (!focusable.length) {
     event.preventDefault()
@@ -191,13 +235,13 @@ function isTopmostModal(): boolean {
 
 function startKeydownListener(): void {
   if (keydownListening) return
-  document.addEventListener('keydown', handleKeydown, true)
+  document.addEventListener('keydown', handleKeydown)
   keydownListening = true
 }
 
 function stopKeydownListener(): void {
   if (!keydownListening) return
-  document.removeEventListener('keydown', handleKeydown, true)
+  document.removeEventListener('keydown', handleKeydown)
   keydownListening = false
 }
 

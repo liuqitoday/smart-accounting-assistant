@@ -90,6 +90,11 @@ export function invalidateQueries(prefixes: string[] = [], ledger?: string): voi
   inflight.clear()
 }
 
+/** Invalidate every cached query for the current user, optionally one ledger. */
+export function flushQueries(ledger?: string): void {
+  invalidateQueries([], ledger)
+}
+
 export function clearQueryCache(): void {
   generation += 1
   memory.clear()

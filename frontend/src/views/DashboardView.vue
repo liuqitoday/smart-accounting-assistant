@@ -21,7 +21,7 @@
       <div v-if="recent === null && !recentError" class="recent-loading" role="status" aria-label="正在加载最近账目"><SkeletonBlock v-for="i in 3" :key="i" /></div>
       <div v-else-if="recentError && recent === null" class="empty-state">最近账目加载失败 <button class="button ghost" type="button" @click="loadRecent">重试</button></div>
       <div v-else-if="!recent?.length" class="empty-state">还没有账目，从第一笔开始吧。</div>
-      <ul v-else class="recent-list"><li v-for="item in recent" :key="item.id"><span class="recent-main"><strong>{{ item.description }}</strong><small>{{ formatDate(item.transactionDate) }} · {{ item.category || '转账' }}</small></span><span class="num" :class="item.type === 'INCOME' ? 'positive' : item.type === 'EXPENSE' ? 'negative' : ''">{{ item.type === 'INCOME' ? '+' : item.type === 'EXPENSE' ? '−' : '' }}{{ formatMoney(item.amount) }}</span></li></ul>
+      <ul v-else class="recent-list"><li v-for="item in recent" :key="item.id"><span class="recent-main"><strong>{{ item.description }}</strong><small>{{ formatDate(item.transactionDate) }} · {{ item.category || '转账' }}</small></span><span class="num" :class="amountClass(item.type)">{{ formatSignedMoney(item.amount, item.type) }}</span></li></ul>
     </section>
   </div>
 </template>
@@ -36,7 +36,7 @@ import SkeletonBlock from '@/components/SkeletonBlock.vue'
 import { useDataRefresh } from '@/composables/useDataRefresh'
 import { useLedgerStore } from '@/stores/ledger'
 import { openRecording } from '@/stores/recording'
-import { formatDate, formatMoney } from '@/utils/format'
+import { amountClass, formatDate, formatMoney, formatSignedMoney } from '@/utils/format'
 import type { StatisticsSummary, Transaction, TransactionCapabilities } from '@/types'
 
 const ledger = useLedgerStore()

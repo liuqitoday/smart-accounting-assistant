@@ -63,17 +63,15 @@ import MessageBanner from '@/components/MessageBanner.vue'
 import PageHeader from '@/components/PageHeader.vue'
 import UiModal from '@/components/UiModal.vue'
 import { useConfirm } from '@/composables/useConfirm'
-import { useDataRefresh } from '@/composables/useDataRefresh'
+import { useAsyncList } from '@/composables/useAsyncList'
 import { useMessage } from '@/composables/useMessage'
 import { useLedgerStore } from '@/stores/ledger'
 import type { Tag } from '@/types'
 
 const ledger = useLedgerStore()
-const loading = ref(false)
 const saving = ref(false)
 const modalOpen = ref(false)
 const editingId = ref<number | null>(null)
-const tags = ref<Tag[]>([])
 const form = reactive({
   name: '',
   color: '#EB5E28'
@@ -82,18 +80,11 @@ const { message, showSuccess, showError, clear } = useMessage()
 const { message: modalMessage, showError: showModalError, clear: clearModalMessage } = useMessage()
 const { confirm } = useConfirm()
 
-useDataRefresh(loadTags)
-
-async function loadTags(): Promise<void> {
-  loading.value = true
-  try {
-    tags.value = await tagsApi.list()
-  } catch (error) {
-    showError(error)
-  } finally {
-    loading.value = false
-  }
-}
+const {
+  items: tags,
+  loading,
+  refresh: loadTags
+} = useAsyncList<Tag>(tagsApi.list, { onError: showError })
 
 function openCreate(): void {
   editingId.value = null

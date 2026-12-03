@@ -1,5 +1,5 @@
 <template>
-  <div ref="selectorRef" class="category-selector" :class="{ 'has-selection': allowEmpty && selectedCategoryId }">
+  <div ref="selectorRef" class="category-selector" :class="{ 'has-selection': allowEmpty && selectedCategoryId }" @keydown.esc="dismissDropdown">
     <button
       :id="inputId || triggerId"
       ref="triggerRef"
@@ -12,7 +12,6 @@
       @click="toggleOpen($event)"
       @keydown.down.prevent="openDropdown(0)"
       @keydown.up.prevent="openDropdown(navValues.length - 1)"
-      @keydown.esc.prevent="closeDropdown(true)"
     >
       <span class="cs-value">{{ displayText }}</span>
       <svg class="cs-chevron" :class="{ open: isOpen }" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
@@ -40,6 +39,7 @@
       :data-placement="dropdownPlacement"
       :style="dropdownStyle"
       :aria-hidden="!isOpen"
+      :inert="isOpen ? undefined : true"
     >
       <div class="cs-search">
         <input
@@ -54,7 +54,6 @@
           :aria-controls="listboxId"
           :aria-expanded="isOpen"
           :aria-activedescendant="activeDescendant"
-          @keydown.esc.prevent="closeDropdown(true)"
           @keydown.enter.prevent="confirmActive"
           @keydown.down.prevent="moveHighlight(1)"
           @keydown.up.prevent="moveHighlight(-1)"
@@ -255,12 +254,13 @@ function openDropdown(initialHighlight = -1, focusSearch = true): void {
       openFrame = undefined
       if (!selectorRef.value || isClosing.value) return
       isOpen.value = true
-      if (focusSearch) {
-        searchInput.value?.focus({ preventScroll: true })
-      }
-      if (initialHighlight >= 0) {
-        optionsRef.value?.querySelector('.cs-option.highlighted')?.scrollIntoView({ block: 'nearest' })
-      }
+      void nextTick(() => {
+        if (!isOpen.value) return
+        if (focusSearch) searchInput.value?.focus({ preventScroll: true })
+        if (initialHighlight >= 0) {
+          optionsRef.value?.querySelector('.cs-option.highlighted')?.scrollIntoView({ block: 'nearest' })
+        }
+      })
     })
   })
 }
@@ -274,15 +274,22 @@ function closeDropdown(restoreTrigger = false): void {
   }
   isOpen.value = false
   isClosing.value = true
-  searchQuery.value = ''
-  highlightIndex.value = -1
   closeTimer = window.setTimeout(() => {
     dropdownMounted.value = false
     isClosing.value = false
+    searchQuery.value = ''
+    highlightIndex.value = -1
   }, cssMs('--dropdown-close-dur', 150))
   if (restoreTrigger) {
     void nextTick(() => triggerRef.value?.focus({ preventScroll: true }))
   }
+}
+
+function dismissDropdown(event: KeyboardEvent): void {
+  if (event.defaultPrevented || event.isComposing || event.repeat || !dropdownMounted.value || isClosing.value) return
+  event.preventDefault()
+  event.stopPropagation()
+  closeDropdown(true)
 }
 
 function selectCategory(id: number | string): void {
@@ -328,6 +335,13 @@ function updateDropdownPosition(): void {
     if (clipsY) {
       top = Math.max(top, rect.top + (parseFloat(style.borderTopWidth) || 0))
       bottom = Math.min(bottom, rect.bottom - (parseFloat(style.borderBottomWidth) || 0))
+      const header = parent.matches('.modal-panel') ? parent.querySelector<HTMLElement>(':scope > .modal-header') : null
+      if (header) {
+        const headerBounds = header.getBoundingClientRect()
+        if (headerBounds.bottom > rect.top && headerBounds.top < rect.bottom) {
+          top = Math.max(top, Math.min(rect.bottom, headerBounds.bottom))
+        }
+      }
     }
     if (clipsX) {
       left = Math.max(left, rect.left + (parseFloat(style.borderLeftWidth) || 0))
@@ -407,13 +421,6 @@ onBeforeUnmount(() => {
   clearMotionTimers()
   stopPositionTracking()
   document.removeEventListener('click', handleClickOutside)
-})
-
-watch(isOpen, (open) => {
-  if (!open) {
-    searchQuery.value = ''
-    highlightIndex.value = -1
-  }
 })
 
 // 搜索词变化后筛选结果重排，旧高亮下标失效：回到无高亮态（Enter 即选首个匹配）

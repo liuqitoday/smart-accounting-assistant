@@ -15,15 +15,15 @@
       <div class="grid cols-3">
         <div class="card stat-card">
           <span class="stat-label">账户数量</span>
-          <AnimatedNumber class="stat-value" :value="accounts.length" />
+          <span class="stat-value">{{ accounts.length }}</span>
         </div>
         <div class="card stat-card">
           <span class="stat-label">当前总余额</span>
-          <AnimatedNumber class="stat-value" :class="totalBalance >= 0 ? 'positive' : 'negative'" :value="formatMoney(totalBalance)" />
+          <span class="stat-value" :class="totalBalance >= 0 ? 'positive' : 'negative'">{{ formatMoney(totalBalance) }}</span>
         </div>
         <div class="card stat-card">
           <span class="stat-label">启用账户</span>
-          <AnimatedNumber class="stat-value" :value="activeCount" />
+          <span class="stat-value">{{ activeCount }}</span>
         </div>
       </div>
 
@@ -141,26 +141,23 @@
 import { computed, reactive, ref } from 'vue'
 import { Plus } from 'lucide-vue-next'
 import { accountsApi } from '@/api'
-import AnimatedNumber from '@/components/AnimatedNumber.vue'
 import ColorSwatches from '@/components/ColorSwatches.vue'
 import MessageBanner from '@/components/MessageBanner.vue'
 import PageHeader from '@/components/PageHeader.vue'
 import UiModal from '@/components/UiModal.vue'
 import { useConfirm } from '@/composables/useConfirm'
-import { useDataRefresh } from '@/composables/useDataRefresh'
+import { useAsyncList } from '@/composables/useAsyncList'
 import { useMessage } from '@/composables/useMessage'
 import { useLedgerStore } from '@/stores/ledger'
 import type { Account, AccountType } from '@/types'
 import { accountTypeLabel, accountTypeOptions, defaultAccountIcon, formatMoney, toNumber } from '@/utils/format'
 
 const ledger = useLedgerStore()
-const loading = ref(false)
 const saving = ref(false)
 const modalOpen = ref(false)
 const editingId = ref<number | null>(null)
 const togglingId = ref<number | null>(null)
 const settingDefaultId = ref<number | null>(null)
-const accounts = ref<Account[]>([])
 const form = reactive({
   name: '',
   type: 'CASH' as AccountType,
@@ -175,18 +172,11 @@ const { confirm } = useConfirm()
 const totalBalance = computed(() => accounts.value.reduce((sum, account) => sum + toNumber(account.currentBalance), 0))
 const activeCount = computed(() => accounts.value.filter(account => account.active).length)
 
-useDataRefresh(loadAccounts)
-
-async function loadAccounts(): Promise<void> {
-  loading.value = true
-  try {
-    accounts.value = await accountsApi.list()
-  } catch (error) {
-    showError(error)
-  } finally {
-    loading.value = false
-  }
-}
+const {
+  items: accounts,
+  loading,
+  refresh: loadAccounts
+} = useAsyncList<Account>(accountsApi.list, { onError: showError })
 
 function openCreate(): void {
   editingId.value = null
