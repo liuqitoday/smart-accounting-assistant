@@ -47,7 +47,8 @@ describe('MCP connections', () => {
     expect(details.html()).not.toContain(issued.token)
     expect(details.text()).toContain('完整令牌无法再次查看')
     expect(details.text()).toContain('令牌前缀不能用于连接')
-    expect(details.text()).toContain('记账与查询')
+    expect(details.text()).toContain('记账、修改与删除')
+    expect(details.text()).toContain('软删除和恢复普通收支')
     expect(details.text()).toContain('个人')
     expect(details.text()).toContain('创建时间')
     await button(wrapper, '复制服务地址').trigger('click'); await flushPromises()
@@ -154,6 +155,23 @@ describe('MCP connections', () => {
     expect(wrapper.text()).toContain('调用记录加载失败')
     await button(wrapper, '重试').trigger('click'); await flushPromises()
     expect(wrapper.text()).toContain('还没有调用记录')
+  })
+
+  it('shows mutation outcomes and keeps failures distinct in call history', async () => {
+    api.calls.mockResolvedValue([
+      { id: 'update', toolName: 'accounting_update_transaction', outcome: 'UPDATED', transactionId: 21 },
+      { id: 'delete', toolName: 'accounting_delete_transaction', outcome: 'DELETED', transactionId: 21 },
+      { id: 'restore', toolName: 'accounting_restore_transaction', outcome: 'RESTORED', transactionId: 21 },
+      { id: 'conflict', toolName: 'accounting_update_transaction', outcome: 'ERROR', transactionId: 21, errorCode: 'VERSION_CONFLICT' }
+    ].map(call => ({ ...call, ledgerId: 1, createdAt: '2026-12-01T01:00:00Z', durationMs: 1 })))
+    const { wrapper } = view(); await flushPromises()
+    await button(wrapper, '调用记录').trigger('click'); await flushPromises()
+    const rows = wrapper.findAll('.call-list li')
+    expect(rows.map(row => row.find('strong').text())).toEqual(['修改账目', '删除账目', '恢复账目', '修改账目'])
+    expect(rows.map(row => row.find('.badge').text())).toEqual(['已修改', '已删除', '已恢复', '失败'])
+    expect(rows[3].text()).toContain('VERSION_CONFLICT')
+    expect(rows[3].find('.badge').classes()).toContain('neutral')
+    expect(wrapper.text()).toContain('审计记录长期保留')
   })
 
   it('rotates a connection and clears the secret when the view is deactivated', async () => {

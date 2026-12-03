@@ -76,7 +76,7 @@
                 @click="selectRow(row.key)"
               >
                 <span class="image-row-description">{{ row.draft.description || '待补充描述' }}</span>
-                <span class="image-row-amount num">{{ row.draft.type === 'INCOME' ? '+' : '−' }}¥{{ formatPlainMoney(row.draft.amount) }}</span>
+                <span class="image-row-amount num">{{ formatSignedMoney(row.draft.amount, row.draft.type) }}</span>
                 <span v-if="row.status !== 'pending'" class="image-row-status">{{ row.status === 'saved' ? '已保存' : row.status === 'queued' ? '待同步' : '已跳过' }}</span>
               </button>
             </div>
@@ -171,7 +171,7 @@ import { identifySubmission, type SubmissionIdentity } from '@/utils/submission'
 import { useLedgerStore } from '@/stores/ledger'
 import type { AccountOption, Category, ImageTransactionDraft, SaveTransactionRequest, TransactionCapabilities } from '@/types'
 import { flattenCategories } from '@/utils/category'
-import { formatPlainMoney } from '@/utils/format'
+import { formatSignedMoney } from '@/utils/format'
 
 const props = defineProps<{
   modelValue: boolean

@@ -9,7 +9,8 @@ public record McpCaller(String connectionId, String username, String tokenHash, 
 
     public List<String> scopes() {
         return writable
-                ? List.of("reference:read", "transactions:read", "statistics:read", "transactions:create")
+                ? List.of("reference:read", "transactions:read", "statistics:read", "transactions:create",
+                        "transactions:update", "transactions:delete", "transactions:restore")
                 : List.of("reference:read", "transactions:read", "statistics:read");
     }
 }

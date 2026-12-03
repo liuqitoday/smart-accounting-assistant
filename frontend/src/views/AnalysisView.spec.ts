@@ -120,6 +120,16 @@ function emptyMessages(): PageResponse<AnalysisMessage> {
   }
 }
 
+function mockPageScroll(top: number, clientHeight: number, scrollHeight: () => number): { top: number } {
+  const position = { top }
+  const scroller = document.scrollingElement ?? document.documentElement
+  vi.spyOn(scroller, 'scrollTop', 'get').mockImplementation(() => position.top)
+  vi.spyOn(scroller, 'clientHeight', 'get').mockReturnValue(clientHeight)
+  vi.spyOn(scroller, 'scrollHeight', 'get').mockImplementation(scrollHeight)
+  vi.mocked(window.scrollTo).mockImplementation((options?: ScrollToOptions) => { position.top = options?.top ?? position.top })
+  return position
+}
+
 enableAutoUnmount(afterEach)
 
 describe('AnalysisView', () => {
@@ -129,9 +139,16 @@ describe('AnalysisView', () => {
     messages.mockReset()
     list.mockReset()
     routerPush.mockReset()
+    vi.mocked(window.scrollTo).mockReset()
     routeState.query = {}
     messages.mockResolvedValue(emptyMessages())
     list.mockResolvedValue(emptyPage())
+  })
+
+  afterEach(() => {
+    vi.restoreAllMocks()
+    vi.unstubAllGlobals()
+    vi.useRealTimers()
   })
 
   async function mountAnalysis(): Promise<VueWrapper> {
@@ -197,6 +214,7 @@ describe('AnalysisView', () => {
     visible.value = true
     await flushPromises()
     expect(wrapper.text()).toContain('已返回结果')
+    expect(wrapper.find('.reply-arrival').exists()).toBe(false)
     expect(chat).toHaveBeenCalledTimes(1)
     expect(messages).toHaveBeenCalledTimes(1)
   })
@@ -214,6 +232,122 @@ describe('AnalysisView', () => {
     expect(wrapper.text()).toContain('查看明细')
   })
 
+  it('only fades the live successful reply, then clears the one-shot animation', async () => {
+    messages.mockResolvedValueOnce({ ...emptyMessages(), content: [{ ...assistantMessageWithFollowUps([]), id: 20 }] })
+    let resolveChat!: (value: unknown) => void
+    chat.mockReturnValueOnce(new Promise(resolve => { resolveChat = resolve }))
+    const wrapper = await mountAnalysis()
+
+    expect(wrapper.get('[data-message-id="20"]').classes()).not.toContain('reply-arrival')
+    await wrapper.vm.askQuestion('本月支出')
+    expect(wrapper.find('.loading-placeholder').exists()).toBe(true)
+    expect(wrapper.find('.reply-arrival').exists()).toBe(false)
+    resolveChat({ userMessage: userMessage('本月支出'), assistantMessage: assistantMessageWithFollowUps([]) })
+    await flushPromises()
+
+    const reply = wrapper.get('.reply-arrival')
+    expect(reply.attributes('data-message-id')).toBe('2')
+    expect(wrapper.findAll('.reply-arrival')).toHaveLength(1)
+    await reply.trigger('animationend')
+    expect(wrapper.find('.reply-arrival').exists()).toBe(false)
+    expect(reply.text()).toContain('已完成分析')
+  })
+
+  it('shows the live reply without animation when motion is reduced', async () => {
+    const preference = window.matchMedia('(prefers-reduced-motion: reduce)')
+    vi.stubGlobal('matchMedia', vi.fn().mockReturnValue({ ...preference, matches: true }))
+    chat.mockResolvedValueOnce({ userMessage: userMessage('本月支出'), assistantMessage: assistantMessageWithFollowUps([]) })
+    const wrapper = await mountAnalysis()
+
+    await wrapper.vm.askQuestion('本月支出')
+    await flushPromises()
+    expect(wrapper.get('[data-message-id="2"]').text()).toContain('已完成分析')
+    expect(wrapper.find('.reply-arrival').exists()).toBe(false)
+  })
+
+  it('follows the new question and a taller reply when already near the bottom', async () => {
+    let resolveChat!: (value: unknown) => void
+    chat.mockReturnValueOnce(new Promise(resolve => { resolveChat = resolve }))
+    const wrapper = await mountAnalysis()
+    mockPageScroll(875, 600, () => {
+      if (wrapper.find('[data-message-id="2"]').exists()) return 2300
+      return wrapper.find('.loading-placeholder').exists() ? 1620 : 1500
+    })
+
+    await wrapper.vm.askQuestion('本月支出')
+    await flushPromises()
+    expect(window.scrollTo).toHaveBeenLastCalledWith({ top: 1020, behavior: 'instant' })
+    resolveChat({ userMessage: userMessage('本月支出'), assistantMessage: assistantMessageWithFollowUps([]) })
+    await flushPromises()
+    expect(window.scrollTo).toHaveBeenLastCalledWith({ top: 1700, behavior: 'instant' })
+  })
+
+  it('still follows a near-instant reply after the pending content is rendered', async () => {
+    chat.mockResolvedValueOnce({ userMessage: userMessage('本月支出'), assistantMessage: assistantMessageWithFollowUps([]) })
+    const wrapper = await mountAnalysis()
+    mockPageScroll(875, 600, () => {
+      if (wrapper.find('[data-message-id="2"]').exists()) return 2300
+      return wrapper.find('.loading-placeholder').exists() ? 1620 : 1500
+    })
+
+    await wrapper.vm.askQuestion('本月支出')
+    await flushPromises()
+    expect(window.scrollTo).toHaveBeenLastCalledWith({ top: 1700, behavior: 'instant' })
+  })
+
+  it('does not move the viewport after the reader scrolls up while waiting', async () => {
+    let resolveChat!: (value: unknown) => void
+    chat.mockReturnValueOnce(new Promise(resolve => { resolveChat = resolve }))
+    const wrapper = await mountAnalysis()
+    const position = mockPageScroll(900, 600, () => wrapper.find('[data-message-id="2"]').exists() ? 2300 : 1500)
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    await wrapper.vm.askQuestion('本月支出')
+    await flushPromises()
+    position.top = 350
+    vi.advanceTimersByTime(8000)
+    await flushPromises()
+    expect(wrapper.get('.loading-placeholder').text()).toContain('分析仍在继续')
+    resolveChat({ userMessage: userMessage('本月支出'), assistantMessage: assistantMessageWithFollowUps([]) })
+    await flushPromises()
+
+    expect(wrapper.get('[data-message-id="2"]').text()).toContain('已完成分析')
+    expect(window.scrollTo).not.toHaveBeenCalled()
+    expect(position.top).toBe(350)
+  })
+
+  it('does not force-follow on send from history but follows when the reader returns to the bottom', async () => {
+    let resolveChat!: (value: unknown) => void
+    chat.mockReturnValueOnce(new Promise(resolve => { resolveChat = resolve }))
+    const wrapper = await mountAnalysis()
+    const position = mockPageScroll(350, 600, () => wrapper.find('[data-message-id="2"]').exists() ? 2300 : 1500)
+    await wrapper.vm.askQuestion('本月支出')
+    expect(window.scrollTo).not.toHaveBeenCalled()
+
+    position.top = 870
+    resolveChat({ userMessage: userMessage('本月支出'), assistantMessage: assistantMessageWithFollowUps([]) })
+    await flushPromises()
+    expect(window.scrollTo).toHaveBeenLastCalledWith({ top: 1700, behavior: 'instant' })
+  })
+
+  it('preserves the position at the time older history is prepended, not the time of the request', async () => {
+    messages.mockResolvedValueOnce({ ...emptyMessages(), content: [userMessage('最近的对话')], last: false })
+    let resolveOlder!: (value: unknown) => void
+    messages.mockReturnValueOnce(new Promise(resolve => { resolveOlder = resolve }))
+    const wrapper = await mountAnalysis()
+    let anchorTop = 260
+    vi.spyOn(wrapper.get('[data-message-id="1"]').element, 'getBoundingClientRect').mockImplementation(() => {
+      const prependedHeight = wrapper.find('[data-message-id="21"]').exists() ? 180 : 0
+      return new DOMRect(0, anchorTop + prependedHeight, 140, 40)
+    })
+
+    await wrapper.get('.load-more').trigger('click')
+    anchorTop = 120
+    resolveOlder({ ...emptyMessages(), content: [{ ...assistantMessageWithFollowUps([]), id: 21 }] })
+    await flushPromises()
+    expect(window.scrollTo).toHaveBeenLastCalledWith({ top: 180, behavior: 'instant' })
+    expect(wrapper.find('.reply-arrival').exists()).toBe(false)
+  })
+
   it('classifies rate-limit, plan, query and network failures with retry', async () => {
     chat.mockRejectedValueOnce(new ApiError('今日提问次数已达上限', 400, {
       success: false,
@@ -226,6 +360,7 @@ describe('AnalysisView', () => {
     await flushPromises()
     expect(wrapper.text()).toContain('达到分析次数上限')
     expect(wrapper.find('button.retry-button').exists()).toBe(true)
+    expect(wrapper.find('.reply-arrival').exists()).toBe(false)
   })
 
   it('clicking transaction result navigates with period/type/category filters', async () => {

@@ -50,6 +50,25 @@ public class TransactionSpecifications {
             String merchant,
             BigDecimal minAmount,
             BigDecimal maxAmount) {
+        return buildQuery(ledgerId, keyword, type, startDate, endDate, tagIds, createdBy, categoryId,
+                accountId, merchant, minAmount, maxAmount, false, false);
+    }
+
+    public static Specification<Transaction> buildQuery(
+            Long ledgerId,
+            String keyword,
+            TransactionType type,
+            LocalDate startDate,
+            LocalDate endDate,
+            List<Long> tagIds,
+            String createdBy,
+            Long categoryId,
+            Long accountId,
+            String merchant,
+            BigDecimal minAmount,
+            BigDecimal maxAmount,
+            boolean includeDeleted,
+            boolean onlyDeleted) {
 
         return (root, query, criteriaBuilder) -> {
             List<Predicate> predicates = new ArrayList<>();
@@ -128,8 +147,12 @@ public class TransactionSpecifications {
                 predicates.add(criteriaBuilder.lessThanOrEqualTo(root.get("amount"), maxAmount));
             }
 
-            // 11. 排除软删除的记录
-            predicates.add(criteriaBuilder.isNull(root.get("deletedAt")));
+            // 11. 默认只看有效记录；MCP 可显式查询已删除或全部记录。
+            if (onlyDeleted) {
+                predicates.add(criteriaBuilder.isNotNull(root.get("deletedAt")));
+            } else if (!includeDeleted) {
+                predicates.add(criteriaBuilder.isNull(root.get("deletedAt")));
+            }
 
             return criteriaBuilder.and(predicates.toArray(new Predicate[0]));
         };

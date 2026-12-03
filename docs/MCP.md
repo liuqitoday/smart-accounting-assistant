@@ -91,15 +91,18 @@ app:
 
 桥接仅接受 HTTPS 或 loopback HTTP，不跟随重定向，不自动重试写入；stdout 只输出 MCP 消息。它是本服务无状态 JSON 响应的适配器，不是任意远程 MCP/SSE 服务的通用代理。服务端协议版本由初始化协商，桥接将协商结果用于后续 HTTP 请求。
 
-## 六个工具
+## 九个工具
 
 | 工具 | 用途 |
 | --- | --- |
 | `accounting_get_context` | 服务端上海日期、币种、授权账本、有效权限和默认账本 |
 | `accounting_get_ledger_options` | 分类树、启用 / 停用账户选项和标签，不返回账户余额 |
 | `accounting_create_transaction` | 新增一笔已经发生的人民币收入或支出 |
+| `accounting_update_transaction` | 按当前版本修改一笔收入或支出 |
+| `accounting_delete_transaction` | 软删除一笔收入或支出，可恢复 |
+| `accounting_restore_transaction` | 恢复已软删除的收入或支出 |
 | `accounting_list_transactions` | 指定日期和筛选条件查询分页明细 |
-| `accounting_get_transaction` | 指定账本内的账目详情，软删除记录返回 NOT_FOUND |
+| `accounting_get_transaction` | 查询账目详情，可显式包含已删除记录 |
 | `accounting_get_statistics` | summary 汇总、by_category 分类统计、trend 日 / 月趋势 |
 
 每个账本工具显式传 `ledgerId`，不读取网页当前账本。金额为十进制字符串，最多 13 位整数、2 位小数；创建金额必须大于零。日期严格使用 `YYYY-MM-DD`、Asia/Shanghai，统计起止日期均包含边界。创建必须提供类别，账户可省略，省略表示未指定账户；不能使用停用账户或其他账本的账户、标签。
@@ -125,6 +128,8 @@ app:
 ```
 
 每个新记账意图创建稳定的 UUID，超时或响应丢失后必须以同一 UUID、完全相同的参数重试。服务端按用户、账本、UUID 保存持久回执；重复调用返回原回执，不重复入账；同一 UUID 对应不同内容返回 `IDEMPOTENCY_CONFLICT`。重新生成 UUID 的另一次请求不具备内容去重保证。
+
+修改、删除和恢复前，先查询账目当前 `version`，并传入 `expectedVersion` 与新的 `clientRequestId`。版本冲突时重新读取账目后按用户原意提交新请求；相同请求标识和参数的重试返回原回执。删除为软删除，列表默认隐藏已删除记录；可用 `status=deleted` 查询待恢复账目，恢复后记录重新出现在正常列表中。MCP 不支持修改、删除或恢复转账。
 
 成功结果同时提供 `structuredContent` 和 JSON 文本 `content`，包含 `ok=true` 和 `data`。业务失败使用 `isError=true`，返回 `ok=false`、`errorCode`、`message` 和 `retryable`。工具错误与成功空列表不同。创建工具成功返回的是创建时回执，后续编辑或删除后的现状通过详情查询确认。
 
@@ -160,4 +165,4 @@ postman mcp tools call accounting_get_context --args '{}' \
 
 如客户端仅允许新版协议，选择其兼容模式并核对服务支持的协议版本。401 通常表示令牌无效、过期或撤销；403 的 HOST_NOT_ALLOWED 表示未配置域名，ORIGIN_NOT_ALLOWED 表示来源不受信任；工具 FORBIDDEN 表示账本或操作未授权；仅能列出工具并不代表有写入权限。
 
-OAuth、修改 / 删除 / 恢复账目、转账写入、截图识别和周期账单不在本版 MCP 工具范围内，网页原有能力可继续使用。
+OAuth、转账写入、截图识别和周期账单不在本版 MCP 工具范围内，网页原有能力可继续使用。

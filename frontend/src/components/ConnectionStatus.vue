@@ -9,7 +9,7 @@
   <UiModal v-model="pendingOpen" title="待同步账目" subtitle="已保存在这台设备。联网并确认登录后，会自动同步到原账本。">
     <ul class="pending-list">
       <li v-for="entry in outbox.entries.value" :key="entry.id">
-        <div><strong>{{ entry.payload.description }}</strong><span>¥{{ entry.payload.amount }} · {{ entry.payload.transactionDate }}</span></div>
+        <div><strong>{{ entry.payload.description }}</strong><span>{{ formatMoney(entry.payload.amount) }} · {{ formatDate(entry.payload.transactionDate) }}</span></div>
         <p v-if="entry.error" class="pending-error">{{ entry.error }}</p>
         <button v-if="entry.error" type="button" class="button ghost compact" @click="discard(entry.id)">移除此条</button>
       </li>
@@ -28,6 +28,7 @@ import { useLedgerStore } from '@/stores/ledger'
 import { useOutbox } from '@/stores/outbox'
 import { useConfirm } from '@/composables/useConfirm'
 import { expireQueries } from '@/api/queryCache'
+import { formatDate, formatMoney } from '@/utils/format'
 
 const { online, cached } = useConnectivity()
 const auth = useAuthStore()

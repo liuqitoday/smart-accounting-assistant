@@ -1,6 +1,10 @@
 import type { AccountType, LedgerRole, TransactionType } from '@/types'
 
-export const presetColors = [
+/**
+ * 用户可为账本、账户和标签选择的配色。与图表的 series 调色板（chartTheme.ts）
+ * 语义不同：这里是"用户可选"，那里是"序列自动取色"，不可互相替代。
+ */
+export const colorChoices = [
   '#EB5E28',
   '#F2A33C',
   '#D85A8A',
@@ -48,11 +52,39 @@ export function formatPercent(value: number | string | null | undefined, digits 
   return toNumber(value).toFixed(digits)
 }
 
+const transactionTypeLabels: Record<TransactionType, string> = {
+  INCOME: '收入',
+  EXPENSE: '支出',
+  TRANSFER: '转账'
+}
+
+/** 交易类型的唯一文案映射；空值表示"全部"（仅用于筛选项）。 */
 export function transactionTypeLabel(type?: TransactionType | ''): string {
-  if (type === 'INCOME') return '收入'
-  if (type === 'EXPENSE') return '支出'
-  if (type === 'TRANSFER') return '转账'
-  return '全部'
+  return type ? transactionTypeLabels[type] : '全部'
+}
+
+/** 金额前缀符号：收入 +、支出 −（U+2212）、转账无符号。全站统一。 */
+export function amountSign(type?: TransactionType | ''): '' | '+' | '−' {
+  if (type === 'INCOME') return '+'
+  if (type === 'EXPENSE') return '−'
+  return ''
+}
+
+/** 金额颜色类：收入 positive、支出 negative、转账无色。 */
+export function amountClass(type?: TransactionType | ''): '' | 'positive' | 'negative' {
+  if (type === 'INCOME') return 'positive'
+  if (type === 'EXPENSE') return 'negative'
+  return ''
+}
+
+/** 带货币符号与收支符号的金额，例如 `−¥12.34`。 */
+export function formatSignedMoney(value: number | string | null | undefined, type?: TransactionType | ''): string {
+  return `${amountSign(type)}${formatMoney(value)}`
+}
+
+/** 带收支符号的金额，不含货币符号，例如 `−12.34`。 */
+export function formatSignedPlainMoney(value: number | string | null | undefined, type?: TransactionType | ''): string {
+  return `${amountSign(type)}${formatPlainMoney(value)}`
 }
 
 export function roleLabel(role?: LedgerRole): string {
@@ -75,6 +107,12 @@ export function defaultAccountIcon(type?: AccountType): string {
 export function formatDate(value?: string | null): string {
   if (!value) return '-'
   return value.slice(0, 10)
+}
+
+/** 服务器时间是 Asia/Shanghai 的 ISO 字符串，展示时固定同一时区。 */
+export function formatDateTime(value?: string | null): string {
+  if (!value) return '-'
+  return new Date(value).toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai', hour12: false })
 }
 
 export function today(): string {

@@ -40,6 +40,8 @@
   --modal-scale: 0.96;
   --modal-scale-close: 0.96;
   --modal-ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --modal-record-open-dur: 160ms;
+  --modal-record-close-dur: 104ms;
   --dropdown-open-dur: 250ms;
   --dropdown-close-dur: 150ms;
   --dropdown-pre-scale: 0.97;
@@ -50,13 +52,6 @@
   --panel-translate-y: 100px;
   --panel-blur: 2px;
   --panel-ease: cubic-bezier(0.22, 1, 0.36, 1);
-  --digit-dur: 500ms;
-  --digit-distance: 8px;
-  --digit-stagger: 70ms;
-  --digit-blur: 2px;
-  --digit-ease: cubic-bezier(0.34, 1.45, 0.64, 1);
-  --digit-dir-x: 0;
-  --digit-dir-y: 1;
   --check-opacity-dur: 500ms;
   --check-rotate-dur: 500ms;
   --check-rotate-from: 80deg;
@@ -143,34 +138,17 @@ a {
 
 .t-modal {
   transform-origin: center;
-  transform: scale(var(--modal-scale));
-  opacity: 0;
+  transform: var(--modal-enter-transform, scale(var(--modal-scale)));
   pointer-events: none;
-  transition:
-    transform var(--modal-open-dur) var(--modal-ease),
-    opacity   var(--modal-open-dur) var(--modal-ease);
-  will-change: transform, opacity;
+  transition: transform var(--modal-open-dur) var(--modal-ease);
 }
 .t-modal.is-open {
-  transform: scale(1);
-  opacity: 1;
+  transform: var(--modal-open-transform, scale(1));
   pointer-events: auto;
 }
 .t-modal.is-closing {
-  transform: scale(var(--modal-scale-close));
-  opacity: 0;
-  pointer-events: none;
-  transition:
-    transform var(--modal-close-dur) var(--modal-ease),
-    opacity   var(--modal-close-dur) var(--modal-ease);
-}
-
-@media (prefers-reduced-motion: reduce) {
-  :root {
-    --modal-open-dur: 0ms;
-    --modal-close-dur: 0ms;
-  }
-  .t-modal { transition: none !important; }
+  transform: var(--modal-enter-transform, scale(var(--modal-scale-close)));
+  transition-duration: var(--modal-close-dur);
 }
 
 .t-dropdown {
@@ -235,40 +213,6 @@ a {
 
 @media (prefers-reduced-motion: reduce) {
   .t-panel-slide { transition: none !important; }
-}
-
-@keyframes t-digit-pop-in {
-  0%   {
-    transform: translate(
-      calc(var(--digit-distance) * var(--digit-dir-x)),
-      calc(var(--digit-distance) * var(--digit-dir-y))
-    );
-    opacity: 0;
-    filter: blur(var(--digit-blur));
-  }
-  100% { transform: translate(0, 0); opacity: 1; filter: blur(0); }
-}
-
-.t-digit-group {
-  display: inline-flex;
-  align-items: baseline;
-}
-.t-digit {
-  display: inline-block;
-  will-change: transform, opacity, filter;
-}
-.t-digit-group.is-animating .t-digit {
-  animation: t-digit-pop-in var(--digit-dur) var(--digit-ease) both;
-}
-.t-digit-group.is-animating .t-digit[data-stagger="1"] {
-  animation-delay: var(--digit-stagger);
-}
-.t-digit-group.is-animating .t-digit[data-stagger="2"] {
-  animation-delay: calc(var(--digit-stagger) * 2);
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .t-digit-group .t-digit { animation: none !important; }
 }
 
 /* Wrapper drives the appear animation; it doesn't own any
@@ -1264,43 +1208,6 @@ input[type="time"].input {
   color: var(--color-primary-text);
 }
 
-.save-toast {
-  position: fixed;
-  left: 0;
-  right: 0;
-  bottom: 96px;
-  z-index: 80;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  width: max-content;
-  margin: 0 auto;
-  border-radius: 999px;
-  background: var(--color-success);
-  color: #f2fbf5;
-  font-weight: 750;
-  padding: 11px 20px;
-  box-shadow: 0 12px 28px rgba(47, 156, 99, 0.36);
-  animation: toast-pop 0.4s cubic-bezier(0.2, 1.4, 0.4, 1);
-  pointer-events: none;
-}
-
-.save-toast svg {
-  width: 18px;
-  height: 18px;
-}
-
-.save-toast .t-success-check {
-  color: inherit;
-}
-
-@keyframes toast-pop {
-  from {
-    opacity: 0;
-    transform: translateY(16px) scale(0.88);
-  }
-}
-
 /* —— 账本切换 —— */
 
 .ledger-select {
@@ -1653,6 +1560,22 @@ input[type="time"].input {
   background: rgba(56, 41, 23, 0.42);
   backdrop-filter: blur(3px);
   padding: var(--space-lg);
+  opacity: 0;
+  transition: opacity var(--modal-open-dur) var(--modal-ease);
+}
+
+.modal-backdrop.is-open {
+  opacity: 1;
+}
+
+.modal-backdrop.is-closing {
+  transition-duration: var(--modal-close-dur);
+}
+
+.modal-backdrop--record {
+  --modal-open-dur: var(--modal-record-open-dur);
+  --modal-close-dur: var(--modal-record-close-dur);
+  --modal-enter-transform: scale(0.98);
 }
 
 /* 确认框(ConfirmModal)宿主挂在 App 根，teleport 锚点排在业务弹窗之前——
@@ -1872,6 +1795,12 @@ input[type="time"].input {
 .filter-actions {
   display: flex;
   gap: 8px;
+  grid-column: span 2;
+}
+
+.filter-actions .button {
+  flex: 1;
+  white-space: nowrap;
 }
 
 .pagination {
@@ -2132,6 +2061,7 @@ input[type="time"].input {
 
   .filter-actions {
     justify-content: stretch;
+    grid-column: 1 / -1;
   }
 
   .filter-actions .button {
@@ -2164,10 +2094,6 @@ input[type="time"].input {
     height: 38px;
     border-radius: 12px;
     font-size: 18px;
-  }
-
-  .save-toast {
-    bottom: calc(86px + env(safe-area-inset-bottom));
   }
 
   /* 成员管理等表格在手机上转为卡片 */
@@ -2324,6 +2250,10 @@ button, .nav-link, .tab-item { touch-action: manipulation; }
 .modal-panel { overscroll-behavior: contain; }
 .loading-skeleton { display: grid; gap: 14px; padding: 16px 0; }
 @media (max-width: 820px) {
+  :root {
+    --modal-record-open-dur: 240ms;
+    --modal-record-close-dur: 156ms;
+  }
   input, select, textarea, .input, .select, .textarea { font-size: 16px; }
   .modal-backdrop {
     top: var(--visual-viewport-top);
@@ -2333,7 +2263,21 @@ button, .nav-link, .tab-item { touch-action: manipulation; }
   .modal-panel, .modal-panel.sm, .modal-panel.lg, .modal-panel.xl {
     max-height: calc(var(--visual-viewport-height) - 16px);
   }
+  .modal-backdrop--record {
+    --modal-enter-transform: translateY(24px);
+    --modal-open-transform: translateY(0);
+  }
   .keyboard-open .tabbar { visibility: hidden; pointer-events: none; }
   .tab-item { min-height: 48px; }
   .icon-button { min-width: 40px; min-height: 40px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --modal-open-dur: 0ms;
+    --modal-close-dur: 0ms;
+    --modal-record-open-dur: 0ms;
+    --modal-record-close-dur: 0ms;
+  }
+  .modal-backdrop, .t-modal { transition: none; }
 }

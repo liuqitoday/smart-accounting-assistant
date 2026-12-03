@@ -17,16 +17,12 @@
       </template>
     </PageHeader>
 
-    <!-- 撤销窗口期由 remove() 的 5 秒定时器负责收尾,期间禁用横幅自动淡出 -->
-    <MessageBanner :message="message.text" :type="message.type" :auto-dismiss="!deletedTransactionId" @dismissed="clear">
-      <template v-if="deletedTransactionId" #actions>
-        <button class="banner-action-btn" type="button" @click="undoDelete">撤销</button>
-      </template>
-    </MessageBanner>
+    <MessageBanner :message="message.text" :type="message.type" @dismissed="clear" />
 
     <section class="section-stack">
       <div class="filter-accordion t-acc" :data-open="String(filtersOpen)">
         <button
+          ref="filterToggle"
           class="button secondary compact filter-toggle mobile-only t-acc-head"
           type="button"
           aria-controls="transaction-filters"
@@ -34,7 +30,7 @@
           @click="filtersOpen = !filtersOpen"
         >
           <SlidersHorizontal />
-          {{ filtersOpen ? '收起筛选' : '筛选' }}
+          {{ filtersOpen ? '收起筛选' : '筛选' }}<span v-if="appliedFilterCount" class="filter-count">{{ appliedFilterCount }} 项</span>
           <span class="t-acc-chevron" aria-hidden="true">
             <ChevronDown />
           </span>
@@ -57,7 +53,7 @@
                     class="input search-input-field"
                     type="text"
                     placeholder="搜索描述、商户、备注..."
-                    @keydown.enter="applyFilters"
+                    @keydown.enter="onSearchEnter"
                   />
                   <svg v-if="!searchKeyword" class="search-icon" xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                     <circle cx="11" cy="11" r="8"></circle>
@@ -167,11 +163,14 @@
         </div>
       </div>
 
-      <div class="flow-toolbar">
-        <h2 class="panel-title">交易明细</h2>
-        <button class="button ghost compact" type="button" @click="toggleSort">
-          日期 {{ sortDirection === 'desc' ? '↓' : '↑' }}
-        </button>
+      <div class="flow-context">
+        <div class="flow-toolbar">
+          <h2 ref="resultsHeading" class="panel-title" tabindex="-1">交易明细</h2>
+          <button class="button ghost compact" type="button" @click="toggleSort">
+            日期 {{ sortDirection === 'desc' ? '↓' : '↑' }}
+          </button>
+        </div>
+        <p class="flow-summary" role="status" :title="resultsContext">{{ resultsContext }}</p>
       </div>
 
       <div v-if="referenceError" class="refresh-notice error" role="alert">
@@ -182,7 +181,6 @@
         <span>{{ listError }}</span>
         <button class="button ghost compact" type="button" @click="loadTransactions()">重新加载</button>
       </div>
-      <p v-if="loading && hasLoaded" class="refresh-status" role="status">正在更新账单，已显示上次结果</p>
       <div v-if="loading && !hasLoaded" class="transaction-skeleton" role="status" aria-label="正在加载账单">
         <div v-for="row in 5" :key="row" class="transaction-skeleton-row">
           <SkeletonBlock style="width: 40px; height: 40px; border-radius: 12px" />
@@ -190,22 +188,39 @@
           <SkeletonBlock style="width: 62px; height: 22px" />
         </div>
       </div>
-      <div v-else-if="hasLoaded && !page.content.length" class="empty-state coins">这段时间还没有账单,去记一笔吧</div>
-      <TransactionFlow
-        v-else-if="page.content.length"
-        :transactions="page.content"
-        show-actions
-        :can-edit="ledger.canEdit.value"
-        @edit="openEdit"
-        @remove="remove"
-      />
+      <div v-else-if="hasLoaded" ref="resultsList" class="results-list">
+        <TransactionFlow
+          :transactions="page.content"
+          show-actions
+          :can-edit="ledger.canEdit.value && !showingPreviousQuery"
+          :row-motion="listRowMotion"
+          :edited-row-id="editedRowId"
+          @edit="openEdit"
+          @remove="remove"
+        />
+        <div v-if="!page.content.length" class="empty-state coins">这段时间还没有账单,去记一笔吧</div>
+      </div>
 
       <div class="pagination">
-        <button class="button secondary compact" type="button" :disabled="loading || page.first" @click="navigatePage(page.number - 1)">上一页</button>
+        <button class="button secondary compact" type="button" :disabled="loading || showingPreviousQuery || page.first" @click="paginate(page.number - 1)">上一页</button>
         <span class="muted-text">第 {{ page.number + 1 }} / {{ Math.max(page.totalPages, 1) }} 页，共 {{ page.totalElements }} 条</span>
-        <button class="button secondary compact" type="button" :disabled="loading || page.last || page.totalPages === 0" @click="navigatePage(page.number + 1)">下一页</button>
+        <button class="button secondary compact" type="button" :disabled="loading || showingPreviousQuery || page.last || page.totalPages === 0" @click="paginate(page.number + 1)">下一页</button>
       </div>
     </section>
+
+    <span class="mutation-announcement" role="status">{{ mutationNotice }}</span>
+    <span class="mutation-announcement" role="status">{{ editNotice }}</span>
+    <Transition name="mutation-notice">
+      <div v-if="mutationNotice || editNotice" class="transaction-notice">
+        <div class="transaction-notice-copy" aria-hidden="true">
+          <span v-if="mutationNotice">{{ mutationNotice }}</span>
+          <span v-if="editNotice">{{ editNotice }}</span>
+        </div>
+        <button v-if="undoTarget" ref="undoButton" class="button secondary compact" type="button" :aria-disabled="restoring || removing" :aria-label="`撤销删除「${undoTarget.description}」`" @click="undoDelete">
+          {{ restoring ? '恢复中…' : '撤销' }}
+        </button>
+      </div>
+    </Transition>
 
     <UiModal v-model="editOpen" title="编辑交易" size="lg">
       <form v-if="editForm" class="form-grid" @submit.prevent="saveEdit">
@@ -281,42 +296,19 @@
       </form>
     </UiModal>
 
-    <UiModal v-model="importOpen" title="导入 CSV" subtitle="选择随手记兼容 CSV 文件，导入到当前账本。" size="md">
-      <div class="grid">
-        <div class="form-field">
-          <label for="transaction-import-file">CSV 文件</label>
-          <input id="transaction-import-file" class="input" type="file" accept=".csv,text/csv" @change="onFileChange" />
-        </div>
-        <button class="button" type="button" :disabled="!importFile || importing" @click="submitImport">
-          {{ importing ? '导入中...' : '开始导入' }}
-        </button>
-        <MessageBanner :message="importMessage.text" :type="importMessage.type" @dismissed="clearImportMessage" />
-        <div v-if="importResult" class="import-summary">
-          <div class="grid cols-4">
-            <div class="stat-card"><span class="stat-label">总行数</span><strong>{{ importResult.totalRows }}</strong></div>
-            <div class="stat-card"><span class="stat-label">新增</span><strong>{{ importResult.createdCount }}</strong></div>
-            <div class="stat-card"><span class="stat-label">更新</span><strong>{{ importResult.updatedCount }}</strong></div>
-            <div class="stat-card"><span class="stat-label">错误</span><strong>{{ importResult.errorCount }}</strong></div>
-          </div>
-          <div v-if="importResult.errors?.length" class="panel">
-            <div v-for="error in importResult.errors" :key="`${error.row}-${error.field}-${error.message}`" class="import-error">
-              第 {{ error.row }} 行：{{ error.field }} {{ error.message }}
-            </div>
-          </div>
-        </div>
-      </div>
-    </UiModal>
+    <ImportTransactionsModal v-model="importOpen" @imported="onImported" />
 
     <RecurringBillsModal v-model="recurringOpen" :can-edit="ledger.canEdit.value" @generated="onRecurringGenerated" />
   </div>
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, shallowRef, watch } from 'vue'
 import { useRoute, useRouter, type LocationQuery } from 'vue-router'
 import { CalendarClock, ChevronDown, Download, SlidersHorizontal, Upload, X } from 'lucide-vue-next'
 import { accountsApi, categoriesApi, tagsApi, transactionsApi } from '@/api'
 import { flattenCategories } from '@/utils/category'
+import ImportTransactionsModal from '@/components/ImportTransactionsModal.vue'
 import SkeletonBlock from '@/components/SkeletonBlock.vue'
 import { useDataRefresh } from '@/composables/useDataRefresh'
 import CategorySelector from '@/components/CategorySelector.vue'
@@ -329,8 +321,9 @@ import UiModal from '@/components/UiModal.vue'
 import { useConfirm } from '@/composables/useConfirm'
 import { useMessage } from '@/composables/useMessage'
 import { useLedgerStore } from '@/stores/ledger'
-import type { AccountOption, Category, ImportResult, PageResponse, Tag, Transaction, TransactionFilters, UpdateTransactionRequest } from '@/types'
+import type { AccountOption, Category, PageResponse, Tag, Transaction, TransactionFilters, UpdateTransactionRequest } from '@/types'
 import { defaultAccountIcon, downloadBlob } from '@/utils/format'
+import { isModalScrollLocked } from '@/utils/modalScrollLock'
 import { hydrateFiltersFromQuery, normalizedQueryKey, toTransactionQuery } from '@/utils/transactionQuery'
 
 const ledger = useLedgerStore()
@@ -342,19 +335,21 @@ const listError = ref('')
 const referenceError = ref('')
 const requestedPage = ref(0)
 const appliedFilters = ref<TransactionFilters>({ size: 20 })
+const displayedFilters = shallowRef<TransactionFilters | null>(null)
+const displayedQueryKey = ref('')
 const editLoading = ref(false)
 const editLoadError = ref('')
 const savingEdit = ref(false)
 const editOpen = ref(false)
 const importOpen = ref(false)
 const recurringOpen = ref(false)
-const importing = ref(false)
 const exporting = ref(false)
 const sortDirection = ref<'asc' | 'desc'>('desc')
 const filtersOpen = ref(false)
 const isMobileFilters = ref(false)
-const importFile = ref<File | null>(null)
-const importResult = ref<ImportResult | null>(null)
+const filterToggle = ref<HTMLButtonElement | null>(null)
+const resultsHeading = ref<HTMLElement | null>(null)
+const resultsList = ref<HTMLElement | null>(null)
 const tags = ref<Tag[]>([])
 const accounts = ref<AccountOption[]>([])
 const categories = ref<Category[]>([])
@@ -372,8 +367,21 @@ const filters = reactive<TransactionFilters>({
 })
 const searchKeyword = ref('')
 const lastHydratedKey = ref('')
-const deletedTransactionId = ref<number | null>(null)
-const deleteTimer = ref<number | null>(null)
+const undoTarget = shallowRef<Transaction | null>(null)
+const undoButton = ref<HTMLButtonElement | null>(null)
+const mutationNotice = ref('')
+const editNotice = ref('')
+const queuedEditedRowId = ref<number | null>(null)
+const editedRowId = ref<number | null>(null)
+const restoring = ref(false)
+const removing = ref(false)
+const rowMotion = shallowRef<{ id: number; kind: 'remove' | 'restore'; queryKey: string } | null>(null)
+let mutationTimer: number | undefined
+let editNoticeTimer: number | undefined
+let editedRowTimer: number | undefined
+let editContext = 0
+let undoOrigin: Element | null = null
+let disposed = false
 const page = reactive<PageResponse<Transaction>>({
   content: [],
   totalElements: 0,
@@ -383,12 +391,9 @@ const page = reactive<PageResponse<Transaction>>({
   first: true,
   last: true
 })
-const { message, show, showSuccess, showInfo, showError, clear } = useMessage()
+const { message, show, showError, clear } = useMessage()
 const { message: editMessage, show: showEdit, showError: showEditError, clear: clearEditMessage } = useMessage()
-const { message: importMessage, showSuccess: showImportSuccess, showError: showImportError, clear: clearImportMessage } = useMessage()
 const { confirm } = useConfirm()
-
-const UNDO_HINT = '已删除。5秒内可撤销。'
 
 const tagFilterProxy = computed({
   get: () => filters.tagIds?.[0] ?? '',
@@ -429,6 +434,16 @@ const maxAmountFilter = computed({
 })
 const activeAccounts = computed(() => accounts.value.filter(account => account.active))
 const filtersAccessible = computed(() => !isMobileFilters.value || filtersOpen.value)
+const showingPreviousQuery = computed(() => hasLoaded.value && displayedQueryKey.value !== lastHydratedKey.value)
+const appliedFilterCount = computed(() => summarizeFilters(appliedFilters.value).length)
+const listRowMotion = computed(() => showingPreviousQuery.value || rowMotion.value?.queryKey !== lastHydratedKey.value ? null : rowMotion.value)
+const resultsContext = computed(() => {
+  const conditions = summarizeFilters(displayedFilters.value ?? appliedFilters.value)
+  const summary = conditions.length ? conditions.join('；') : '全部账单'
+  if (loading.value && hasLoaded.value) return `正在更新账单，当前显示：${summary}`
+  if (showingPreviousQuery.value) return `上次结果：${summary}`
+  return summary
+})
 const flatEditCategories = computed(() => flattenCategories(editCategories.value))
 const editAccountProxy = computed({
   get: () => editForm.value?.accountId ?? '',
@@ -441,7 +456,7 @@ const editAccountProxy = computed({
 let mobileFilterMedia: MediaQueryList | undefined
 let listSequence = 0
 let editSequence = 0
-let pendingList: { key: string; promise: Promise<void> } | null = null
+let pendingList: { key: string; promise: Promise<boolean> } | null = null
 
 onMounted(() => {
   mobileFilterMedia = window.matchMedia('(max-width: 820px)')
@@ -461,16 +476,52 @@ watch(() => route.query, () => {
 watch(editOpen, open => {
   if (!open) editSequence++
 })
+watch(() => route.name, name => {
+  if (name === 'transactions') return
+  resetEditedRow()
+  window.clearTimeout(editNoticeTimer)
+  editNotice.value = ''
+})
+watch([queuedEditedRowId, isModalScrollLocked], ([id, locked]) => {
+  if (id == null || locked) return
+  queuedEditedRowId.value = null
+  if (showingPreviousQuery.value || listError.value || !page.content.some(item => item.id === id)) return
+  editedRowId.value = id
+  editedRowTimer = window.setTimeout(() => { editedRowId.value = null }, 1000)
+}, { flush: 'post' })
+watch([undoTarget, isModalScrollLocked], ([target, locked]) => {
+  if (!target || locked || route.name !== 'transactions') return
+  const active = document.activeElement
+  if (active === document.body || active === undoOrigin) undoButton.value?.focus({ preventScroll: true })
+}, { flush: 'post' })
 
 onBeforeUnmount(() => {
+  disposed = true
   listSequence++
   editSequence++
-  clearDeleteTimer()
+  window.clearTimeout(mutationTimer)
+  window.clearTimeout(editNoticeTimer)
+  window.clearTimeout(editedRowTimer)
   mobileFilterMedia?.removeEventListener('change', syncMobileFilterState)
 })
 
 function syncMobileFilterState(): void {
   isMobileFilters.value = mobileFilterMedia?.matches ?? false
+}
+
+function summarizeFilters(query: TransactionFilters): string[] {
+  const conditions: string[] = []
+  if (query.keyword) conditions.push(`关键词：${query.keyword}`)
+  if (query.type) conditions.push({ EXPENSE: '支出', INCOME: '收入', TRANSFER: '转账' }[query.type])
+  if (query.startDate || query.endDate) conditions.push(`${query.startDate || '不限起日'} 至 ${query.endDate || '不限截止日'}`)
+  if (query.categoryId) conditions.push(`分类：${allCategories.value.find(item => item.id === query.categoryId)?.name ?? `#${query.categoryId}`}`)
+  if (query.accountId) conditions.push(`账户：${accounts.value.find(item => item.id === query.accountId)?.name ?? `#${query.accountId}`}`)
+  if (query.tagIds?.length) conditions.push(`标签：${query.tagIds.map(id => tags.value.find(item => item.id === id)?.name ?? `#${id}`).join('、')}`)
+  if (query.merchant) conditions.push(`商家：${query.merchant}`)
+  if (query.createdBy) conditions.push(`创建人：${query.createdBy}`)
+  if (query.minAmount != null) conditions.push(`金额 ≥ ${query.minAmount}`)
+  if (query.maxAmount != null) conditions.push(`金额 ≤ ${query.maxAmount}`)
+  return conditions
 }
 
 /** 列表查询与 CSV 导出共用的当前筛选条件（含关键词） */
@@ -506,6 +557,7 @@ function hydrateRoute(): boolean {
   const nextSort = route.query.sort === 'asc' ? 'asc' : 'desc'
   const key = `${normalizedQueryKey(route.query)}:${nextPage}:${nextSort}`
   if (key === lastHydratedKey.value) return false
+  resetEditedRow()
   lastHydratedKey.value = key
   appliedFilters.value = hydrateFiltersFromQuery(route.query)
   applyHydratedFilters(appliedFilters.value)
@@ -514,23 +566,32 @@ function hydrateRoute(): boolean {
   return true
 }
 
-async function navigatePage(pageNumber: number): Promise<void> {
-  const query = toTransactionQuery(currentFilterParams())
-  if (filters.createdBy) query.createdBy = filters.createdBy
+async function navigatePage(pageNumber: number, criteria = appliedFilters.value): Promise<boolean> {
+  const query = toTransactionQuery(criteria)
+  if (criteria.createdBy) query.createdBy = criteria.createdBy
   if (pageNumber > 0) query.page = String(pageNumber)
   if (sortDirection.value === 'asc') query.sort = 'asc'
   const key = `${normalizedQueryKey(query as LocationQuery)}:${pageNumber}:${sortDirection.value}`
   if (key === lastHydratedKey.value) {
     await loadTransactions(pageNumber)
-    return
+    return false
   }
-  await router.push({ name: 'transactions', query })
+  return !(await router.push({ name: 'transactions', query }))
 }
 
-function loadTransactions(pageNumber = requestedPage.value): Promise<void> {
-  const params = { ...appliedFilters.value, page: pageNumber, sort: `transactionDate,${sortDirection.value}` }
+async function paginate(pageNumber: number): Promise<void> {
+  if (await navigatePage(pageNumber)) {
+    resultsHeading.value?.focus({ preventScroll: true })
+    resultsHeading.value?.scrollIntoView?.({ block: 'start' })
+  }
+}
+
+function loadTransactions(pageNumber = requestedPage.value, fresh = false): Promise<boolean> {
+  const requestedFilters = appliedFilters.value
+  const queryKey = lastHydratedKey.value
+  const params = { ...requestedFilters, page: pageNumber, sort: `transactionDate,${sortDirection.value}` }
   const key = JSON.stringify(params)
-  if (pendingList?.key === key) return pendingList.promise
+  if (!fresh && pendingList?.key === key) return pendingList.promise
   const sequence = ++listSequence
   requestedPage.value = pageNumber
   loading.value = true
@@ -538,11 +599,16 @@ function loadTransactions(pageNumber = requestedPage.value): Promise<void> {
   const promise = (async () => {
     try {
       const result = await transactionsApi.list(params)
-      if (sequence !== listSequence) return
+      if (sequence !== listSequence) return false
       Object.assign(page, result)
+      displayedFilters.value = requestedFilters
+      displayedQueryKey.value = queryKey
       hasLoaded.value = true
+      if (editedRowId.value != null && !result.content.some(item => item.id === editedRowId.value)) editedRowId.value = null
+      return true
     } catch {
       if (sequence === listSequence) listError.value = hasLoaded.value ? '账单更新失败，当前保留上次结果。' : '账单加载失败，请检查网络后重试。'
+      return false
     } finally {
       if (sequence === listSequence) {
         loading.value = false
@@ -562,13 +628,6 @@ async function loadFilterData(): Promise<void> {
   }
 }
 
-function clearDeleteTimer(): void {
-  if (deleteTimer.value) {
-    clearTimeout(deleteTimer.value)
-    deleteTimer.value = null
-  }
-}
-
 async function loadTags(): Promise<void> {
   tags.value = await tagsApi.list()
 }
@@ -581,9 +640,19 @@ async function loadCategories(): Promise<void> {
   categories.value = await categoriesApi.list()
 }
 
+function onSearchEnter(event: KeyboardEvent): void {
+  if (event.isComposing || event.keyCode === 229) return
+  event.preventDefault()
+  applyFilters()
+}
+
 function applyFilters(): void {
-  filtersOpen.value = false
-  navigatePage(0)
+  if (isMobileFilters.value && filtersOpen.value) {
+    filtersOpen.value = false
+    filterToggle.value?.focus({ preventScroll: true })
+    filterToggle.value?.scrollIntoView?.({ block: 'nearest' })
+  }
+  void navigatePage(0, currentFilterParams())
 }
 
 function resetFilters(): void {
@@ -598,12 +667,12 @@ function resetFilters(): void {
   filters.maxAmount = undefined
   filters.createdBy = ''
   searchKeyword.value = ''
-  navigatePage(0)
+  void navigatePage(0, currentFilterParams())
 }
 
 function toggleSort(): void {
   sortDirection.value = sortDirection.value === 'desc' ? 'asc' : 'desc'
-  navigatePage(0)
+  void navigatePage(0)
 }
 
 async function openEdit(transaction: Transaction): Promise<void> {
@@ -661,6 +730,8 @@ async function saveEdit(): Promise<void> {
     showEdit('error', '转账不能通过普通交易表单编辑。')
     return
   }
+  const editedId = editForm.value.id
+  const context = editContext
   savingEdit.value = true
   clearEditMessage()
   try {
@@ -676,10 +747,14 @@ async function saveEdit(): Promise<void> {
       accountId: editForm.value.accountId,
       tagIds: editTagIds.value
     }
-    await transactionsApi.update(editForm.value.id, payload)
+    await transactionsApi.update(editedId, payload)
+    if (disposed) return
     editOpen.value = false
-    showSuccess('交易记录已更新。')
-    await loadTransactions()
+    if (route.name !== 'transactions') return
+    showEditNotice()
+    if (context === editContext) clearEditedRow()
+    const refreshed = await loadTransactions(requestedPage.value, true)
+    if (!disposed && refreshed && context === editContext && route.name === 'transactions') queuedEditedRowId.value = editedId
   } catch (error) {
     showEditError(error)
   } finally {
@@ -687,45 +762,92 @@ async function saveEdit(): Promise<void> {
   }
 }
 
+function showEditNotice(): void {
+  window.clearTimeout(editNoticeTimer)
+  editNotice.value = '交易记录已更新。'
+  editNoticeTimer = window.setTimeout(() => { editNotice.value = '' }, 3000)
+}
+
+function clearEditedRow(): void {
+  window.clearTimeout(editedRowTimer)
+  editedRowId.value = null
+  queuedEditedRowId.value = null
+}
+
+function resetEditedRow(): void {
+  editContext++
+  clearEditedRow()
+}
+
 async function remove(transaction: Transaction): Promise<void> {
+  if (removing.value || restoring.value || showingPreviousQuery.value) return
+  const origin = document.activeElement
+  const queryKey = lastHydratedKey.value
   if (!(await confirm({ title: '删除交易', message: `确认删除「${transaction.description}」？`, danger: true }))) return
-
-  clearDeleteTimer()
-
+  if (disposed || removing.value || restoring.value) return
+  removing.value = true
   try {
     await transactionsApi.delete(transaction.id)
-    deletedTransactionId.value = transaction.id
-    showInfo(UNDO_HINT)
-    await loadTransactions()
-
-    // 5秒后清除撤销状态（横幅仍显示撤销提示时一并收起）
-    deleteTimer.value = window.setTimeout(() => {
-      deletedTransactionId.value = null
-      deleteTimer.value = null
-      if (message.text === UNDO_HINT) {
-        clear()
-      }
-    }, 5000)
   } catch (error) {
     showError(error)
+    return
+  } finally {
+    removing.value = false
   }
+  if (disposed) return
+  undoOrigin = origin
+  undoTarget.value = transaction
+  showMutationNotice(`已删除「${transaction.description}」。5 秒内可撤销。`, 5000)
+  await refreshMutation(transaction.id, 'remove', queryKey)
 }
 
 async function undoDelete(): Promise<void> {
-  if (!deletedTransactionId.value) return
-
-  clearDeleteTimer()
-  // 先退出撤销窗口期，让后续横幅恢复自动淡出
-  const restoreId = deletedTransactionId.value
-  deletedTransactionId.value = null
-
+  const target = undoTarget.value
+  if (!target || restoring.value || removing.value) return
+  const queryKey = lastHydratedKey.value
+  window.clearTimeout(mutationTimer)
+  restoring.value = true
   try {
-    await transactionsApi.restore(restoreId)
-    showSuccess('已恢复。')
-    await loadTransactions()
+    await transactionsApi.restore(target.id)
+    if (disposed) return
+    showMutationNotice(`已恢复「${target.description}」。`, 3000)
+    await refreshMutation(target.id, 'restore', queryKey)
+    dismissUndo(target.id)
   } catch (error) {
+    dismissUndo()
+    mutationNotice.value = ''
     showError(error)
+  } finally {
+    restoring.value = false
   }
+}
+
+function showMutationNotice(text: string, duration: number): void {
+  window.clearTimeout(mutationTimer)
+  mutationNotice.value = text
+  mutationTimer = window.setTimeout(() => {
+    dismissUndo()
+    mutationNotice.value = ''
+  }, duration)
+}
+
+function dismissUndo(restoredId?: number): void {
+  if (undoButton.value && document.activeElement === undoButton.value) {
+    const restoredAction = restoredId == null ? null : resultsList.value?.querySelector<HTMLElement>(`[data-transaction-id="${restoredId}"] button:not(:disabled)`)
+    const destination = restoredAction || resultsHeading.value
+    destination?.focus({ preventScroll: true })
+  }
+  undoTarget.value = null
+  undoOrigin = null
+}
+
+async function refreshMutation(id: number, kind: 'remove' | 'restore', queryKey: string): Promise<void> {
+  const motion = { id, kind, queryKey }
+  rowMotion.value = motion
+  await nextTick()
+  if (!disposed) await loadTransactions(requestedPage.value, true)
+  await nextTick()
+  if (rowMotion.value === motion) rowMotion.value = null
 }
 
 async function exportCsv(): Promise<void> {
@@ -741,32 +863,12 @@ async function exportCsv(): Promise<void> {
   }
 }
 
-function onFileChange(event: Event): void {
-  importFile.value = (event.target as HTMLInputElement).files?.[0] || null
-  importResult.value = null
-  clearImportMessage()
-}
-
 function openImportModal(): void {
-  importFile.value = null
-  importResult.value = null
-  clearImportMessage()
   importOpen.value = true
 }
 
-async function submitImport(): Promise<void> {
-  if (!importFile.value) return
-  importing.value = true
-  clearImportMessage()
-  try {
-    importResult.value = await transactionsApi.import(importFile.value)
-    showImportSuccess('CSV 导入完成。')
-    await navigatePage(0)
-  } catch (error) {
-    showImportError(error)
-  } finally {
-    importing.value = false
-  }
+async function onImported(): Promise<void> {
+  await navigatePage(0)
 }
 
 async function onRecurringGenerated(): Promise<void> {
@@ -782,6 +884,11 @@ async function onRecurringGenerated(): Promise<void> {
 <style scoped>
 .refresh-notice { display: flex; align-items: center; justify-content: space-between; gap: 12px; color: var(--color-danger-text); }
 .refresh-status { margin: 0; color: var(--color-muted); font-size: 14px; }
+.flow-context { min-width: 0; }
+.flow-summary { margin: 2px 0 0; color: var(--color-muted); font-size: 14px; line-height: 20px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.results-list :deep(.flow-list:not(:empty)) + .empty-state { display: none; }
+.filter-count { padding: 2px 7px; border-radius: 999px; background: var(--color-primary-soft); color: var(--color-primary-text); font-size: 12px; white-space: nowrap; }
+.filter-toggle, .flow-toolbar h2 { scroll-margin-top: 84px; }
 .transaction-skeleton { display: grid; gap: 12px; }
 .transaction-skeleton-row { display: grid; grid-template-columns: 40px minmax(0, 1fr) 62px; align-items: center; gap: 14px; padding: 20px 14px; background: var(--color-surface); border-radius: var(--radius-md); }
 .edit-fields { grid-column: 1 / -1; min-width: 0; border: 0; padding: 0; margin: 0; }
@@ -867,20 +974,55 @@ async function onRecurringGenerated(): Promise<void> {
   color: var(--color-text);
 }
 
-.banner-action-btn {
-  padding: 6px 12px;
-  border: none;
-  border-radius: var(--radius-sm);
-  background: var(--color-primary);
-  color: white;
-  font-size: 0.875rem;
-  font-weight: 500;
-  cursor: pointer;
-  transition: background 0.18s ease;
+.mutation-announcement {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
 }
 
-.banner-action-btn:hover {
-  background: var(--color-primary-hover);
+.transaction-notice {
+  position: fixed;
+  z-index: 45;
+  right: var(--space-lg);
+  bottom: calc(var(--space-lg) + env(safe-area-inset-bottom));
+  display: flex;
+  align-items: center;
+  gap: var(--space-md);
+  width: max-content;
+  max-width: min(400px, calc(100vw - 32px));
+  padding: 8px 10px 8px 16px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  color: var(--color-text);
+  background: var(--color-surface);
+  box-shadow: var(--shadow-card);
+  font-size: 14px;
+  overflow-wrap: anywhere;
+  --notice-duration: 110ms;
+}
+
+.transaction-notice-copy { display: grid; gap: 4px; }
+.transaction-notice .button { flex: none; min-height: 44px; }
+.transaction-notice .button[aria-disabled='true'] { cursor: wait; opacity: .6; }
+.mutation-notice-enter-active, .mutation-notice-leave-active { transition: opacity var(--notice-duration) ease-out, transform var(--notice-duration) ease-out; }
+.mutation-notice-leave-active { pointer-events: none; }
+.mutation-notice-enter-from, .mutation-notice-leave-to { opacity: 0; transform: translateY(6px); }
+
+@media (max-width: 820px) {
+  .transaction-notice {
+    inset-inline: var(--space-md);
+    bottom: calc(max(var(--mobile-tabbar-height, 60px), var(--keyboard-inset, 0px)) + var(--space-sm) + env(safe-area-inset-bottom));
+    margin-inline: auto;
+    --notice-duration: 160ms;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mutation-notice-enter-active, .mutation-notice-leave-active { transition: none; }
+  .mutation-notice-enter-from, .mutation-notice-leave-to { transform: none; }
 }
 
 .flow-toolbar {
@@ -888,7 +1030,6 @@ async function onRecurringGenerated(): Promise<void> {
   align-items: center;
   justify-content: space-between;
   gap: var(--space-md);
-  margin-bottom: calc(var(--space-md) * -0.5);
 }
 
 .import-summary {

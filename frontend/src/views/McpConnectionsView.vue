@@ -1,6 +1,6 @@
 <template>
   <div class="view-page">
-    <PageHeader title="MCP 连接" subtitle="让你的 AI 助手帮你记账、查账，每个连接单独授权。">
+    <PageHeader title="MCP 连接" subtitle="让你的 AI 助手帮你记账、查账和纠错，每个连接单独授权。">
       <template #actions>
         <button class="button" type="button" :disabled="!ledger.state.ledgers.length" @click="openCreate"><Plus />新建连接</button>
       </template>
@@ -24,12 +24,13 @@
     <div v-else class="connection-list">
       <article v-for="connection in connections" :key="connection.id" class="card connection-card">
         <div class="connection-title"><h2>{{ connection.name }}</h2><span class="badge" :class="connection.status === 'ACTIVE' ? 'success' : 'neutral'">{{ statusLabel(connection.status) }}</span></div>
-        <p>{{ connection.writable ? '记账与查询' : '只读查询' }} · {{ connection.ledgerIds.map(ledgerName).join('、') }}</p>
+        <p>{{ connection.writable ? '记账、修改与删除' : '只读查询' }} · {{ connection.ledgerIds.map(ledgerName).join('、') }}</p>
+        <p v-if="connection.writable" class="muted-text">可查询、新增、修改、删除和恢复普通收支。</p>
         <p v-if="connection.defaultLedgerId" class="muted-text">默认账本：{{ ledgerName(connection.defaultLedgerId) }}</p>
         <dl class="connection-meta">
           <div><dt>令牌</dt><dd><code>{{ connection.tokenPrefix }}…</code></dd></div>
-          <div><dt>有效期至</dt><dd>{{ formatTime(connection.expiresAt) }}</dd></div>
-          <div><dt>最近调用</dt><dd>{{ connection.lastUsedAt ? formatTime(connection.lastUsedAt) : '尚未使用' }}</dd></div>
+          <div><dt>有效期至</dt><dd>{{ formatDateTime(connection.expiresAt) }}</dd></div>
+          <div><dt>最近调用</dt><dd>{{ connection.lastUsedAt ? formatDateTime(connection.lastUsedAt) : '尚未使用' }}</dd></div>
         </dl>
         <div class="row-actions">
           <button class="button secondary compact" :disabled="busy" @click="openDetails(connection)">连接详情</button>
@@ -44,10 +45,10 @@
       <form v-if="!secretOpen && !detailConnection && !rotating" class="grid" @submit.prevent="create">
         <div class="form-field"><label for="mcp-name">连接名称</label><input id="mcp-name" v-model="form.name" class="input" placeholder="例如：个人助手、工作电脑" maxlength="80" required /></div>
         <fieldset class="ledger-choices"><legend>允许访问的账本</legend>
-          <label v-for="item in ledger.state.ledgers" :key="item.id"><input v-model="form.ledgerIds" type="checkbox" :value="item.id" /><span>{{ item.name }}</span><small>{{ item.myRole === 'VIEWER' ? '仅查看' : '可记账' }}</small></label>
+          <label v-for="item in ledger.state.ledgers" :key="item.id"><input v-model="form.ledgerIds" type="checkbox" :value="item.id" /><span>{{ item.name }}</span><small>{{ item.myRole === 'VIEWER' ? '仅查看' : '可编辑' }}</small></label>
         </fieldset>
         <div class="form-field"><label for="mcp-default">默认账本</label><select id="mcp-default" v-model="form.defaultLedgerId" class="select"><option :value="null">每次由助手确认</option><option v-for="item in selectedLedgers" :key="item.id" :value="item.id">{{ item.name }}</option></select></div>
-        <div class="form-field"><label for="mcp-permission">操作权限</label><select id="mcp-permission" v-model="form.writable" class="select"><option :value="false">只读查询</option><option :value="true">记账与查询</option></select><small>实际操作仍受你在各账本中的成员权限限制。</small></div>
+        <div class="form-field"><label for="mcp-permission">操作权限</label><select id="mcp-permission" v-model="form.writable" class="select"><option :value="false">只读查询</option><option :value="true" :disabled="!writableAllowed">记账、修改与删除</option></select><small>{{ writableAllowed ? (form.writable ? '允许查询、新增、修改、软删除和恢复普通收支，实际操作仍受账本成员权限限制。' : '仅允许查询账本、明细和统计。') : '已选账本包含仅查看权限，只能创建只读连接。' }}</small></div>
         <div class="form-field"><label for="mcp-expiry">有效期</label><select id="mcp-expiry" v-model="form.expiresInDays" class="select"><option :value="30">30 天</option><option :value="90">90 天</option><option :value="365">365 天</option></select></div>
         <MessageBanner :message="modalMessage.text" :type="modalMessage.type" />
         <div class="row-actions"><button class="button" type="submit" :disabled="busy || !form.ledgerIds.length">{{ busy ? '创建中…' : '创建连接' }}</button><button class="button secondary" type="button" :disabled="busy" @click="createOpen = false">取消</button></div>
@@ -61,15 +62,16 @@
         <section v-if="detailConnection" aria-label="连接授权信息">
           <div class="connection-title"><h3>{{ detailConnection.name }}</h3><span class="badge" :class="detailConnection.status === 'ACTIVE' ? 'success' : 'neutral'">{{ statusLabel(detailConnection.status) }}</span></div>
           <dl class="connection-meta">
-            <div><dt>操作权限</dt><dd>{{ detailConnection.writable ? '记账与查询' : '只读查询' }}</dd></div>
+            <div><dt>操作权限</dt><dd>{{ detailConnection.writable ? '记账、修改与删除' : '只读查询' }}</dd></div>
             <div><dt>允许访问的账本</dt><dd>{{ detailConnection.ledgerIds.map(ledgerName).join('、') || '暂无授权账本' }}</dd></div>
             <div><dt>默认账本</dt><dd>{{ detailConnection.defaultLedgerId ? ledgerName(detailConnection.defaultLedgerId) : '每次由助手确认' }}</dd></div>
             <div><dt>令牌前缀</dt><dd><code>{{ detailConnection.tokenPrefix }}…</code></dd></div>
-            <div><dt>创建时间</dt><dd>{{ formatTime(detailConnection.createdAt) }}</dd></div>
-            <div><dt>有效期至</dt><dd>{{ formatTime(detailConnection.expiresAt) }}</dd></div>
-            <div><dt>最近调用</dt><dd>{{ detailConnection.lastUsedAt ? formatTime(detailConnection.lastUsedAt) : '尚未使用' }}</dd></div>
+            <div><dt>创建时间</dt><dd>{{ formatDateTime(detailConnection.createdAt) }}</dd></div>
+            <div><dt>有效期至</dt><dd>{{ formatDateTime(detailConnection.expiresAt) }}</dd></div>
+            <div><dt>最近调用</dt><dd>{{ detailConnection.lastUsedAt ? formatDateTime(detailConnection.lastUsedAt) : '尚未使用' }}</dd></div>
           </dl>
-          <p class="muted-text">实际操作仍受你在各账本中的成员权限限制。</p>
+          <p v-if="detailConnection.writable" class="muted-text">允许查询、新增、修改、软删除和恢复普通收支，实际操作仍受你在各账本中的成员权限限制。</p>
+          <p v-else class="muted-text">仅允许查询账本、明细和统计，实际访问仍受你在各账本中的成员权限限制。</p>
           <p v-if="detailConnection.status !== 'ACTIVE'" class="connection-notice" role="status">此连接{{ statusLabel(detailConnection.status) }}，原令牌无法使用。请关闭详情并新建连接，获取新的授权和令牌。</p>
         </section>
         <div class="form-field"><label for="mcp-url">服务地址 · Streamable HTTP</label><input id="mcp-url" class="input" readonly :value="endpoint" /><button class="button secondary compact" type="button" @click="copy(endpoint)">复制服务地址</button></div>
@@ -99,8 +101,8 @@
       <p v-if="callsLoading" role="status">正在加载…</p>
       <div v-else-if="callsFailed"><p>调用记录加载失败</p><button class="button secondary" @click="loadCalls">重试</button></div>
       <p v-else-if="!calls.length">还没有调用记录。连接后，让助手查询可用账本即可验证接入。</p>
-      <ol v-else class="call-list"><li v-for="call in calls" :key="call.id"><div><strong>{{ toolLabel(call.toolName) }}</strong><span class="badge" :class="call.outcome === 'ERROR' ? 'neutral' : 'success'">{{ call.outcome === 'CREATED' ? '已入账' : call.outcome === 'ERROR' ? '失败' : '成功' }}</span></div><small>{{ formatTime(call.createdAt) }}<template v-if="call.ledgerId"> · {{ ledgerName(call.ledgerId) }}</template><template v-if="call.transactionId"> · 账目 #{{ call.transactionId }}</template></small><code v-if="call.errorCode">{{ call.errorCode }}</code></li></ol>
-      <p class="muted-text">显示最近 100 条。账目创建来源长期保留，其他调用记录保留 90 天。</p>
+      <ol v-else class="call-list"><li v-for="call in calls" :key="call.id"><div><strong>{{ toolLabel(call.toolName) }}</strong><span class="badge" :class="call.outcome === 'ERROR' ? 'neutral' : 'success'">{{ outcomeLabel(call.outcome) }}</span></div><small>{{ formatDateTime(call.createdAt) }}<template v-if="call.ledgerId"> · {{ ledgerName(call.ledgerId) }}</template><template v-if="call.transactionId"> · 账目 #{{ call.transactionId }}</template></small><code v-if="call.errorCode">{{ call.errorCode }}</code></li></ol>
+      <p class="muted-text">显示最近 100 条。账目新增、修改、删除和恢复的审计记录长期保留，其他调用记录保留 90 天。</p>
     </UiModal>
   </div>
 </template>
@@ -115,6 +117,7 @@ import { useLedgerStore } from '@/stores/ledger'
 import { useConfirm } from '@/composables/useConfirm'
 import { useMessage } from '@/composables/useMessage'
 import { mcpApi, type McpConnection, type McpIssued, type McpCall } from '@/api/mcp'
+import { formatDateTime } from '@/utils/format'
 
 const ledger = useLedgerStore()
 const { confirm } = useConfirm()
@@ -135,13 +138,15 @@ const calls = ref<McpCall[]>([]), callsName = ref(''), callsId = ref('')
 const callsLoading = ref(false), callsFailed = ref(false)
 const form = reactive({ name: '', ledgerIds: [] as number[], defaultLedgerId: null as number | null, writable: false, expiresInDays: 90 })
 const selectedLedgers = computed(() => ledger.state.ledgers.filter(item => form.ledgerIds.includes(item.id)))
+const writableAllowed = computed(() => selectedLedgers.value.length > 0 && selectedLedgers.value.every(item => item.myRole !== 'VIEWER'))
 const endpoint = new URL('/mcp', window.location.origin).href
 const httpConfig = JSON.stringify({ mcpServers: { accounting: { type: 'http', url: endpoint, headers: { Authorization: 'Bearer <专用令牌>' } } } }, null, 2)
-const stdioConfig = JSON.stringify({ mcpServers: { accounting: { command: 'node', args: ['/absolute/path/to/accounting-assistant-opensource/mcp/bridge.mjs'], env: { ACCOUNTING_MCP_URL: endpoint, ACCOUNTING_MCP_TOKEN: '<专用令牌>' } } } }, null, 2)
+const stdioConfig = JSON.stringify({ mcpServers: { accounting: { command: 'node', args: ['<项目根目录>/mcp/bridge.mjs'], env: { ACCOUNTING_MCP_URL: endpoint, ACCOUNTING_MCP_TOKEN: '<专用令牌>' } } } }, null, 2)
 let active = true
 let generation = 0
 
 watch(() => form.ledgerIds.slice(), ids => { if (form.defaultLedgerId && !ids.includes(form.defaultLedgerId)) form.defaultLedgerId = null })
+watch(writableAllowed, allowed => { if (!allowed) form.writable = false })
 watch(secretOpen, open => { if (!open) { issued.value = null; clearSecretNotice() } })
 watch(connectionOpen, open => { if (!open) clearSecretNotice() })
 onActivated(() => { active = true; void load() })
@@ -205,8 +210,8 @@ async function copy(value: string) {
 }
 function ledgerName(id: number) { return ledger.state.ledgers.find(l => l.id === id)?.name || `账本 #${id}（已不可访问）` }
 function statusLabel(status: string) { return ({ ACTIVE: '可用', REVOKED: '已撤销', EXPIRED: '已过期' } as Record<string, string>)[status] || status }
-function formatTime(value: string) { return new Date(value).toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai', hour12: false }) }
-function toolLabel(tool: string) { return ({ accounting_get_context: '获取可用账本', accounting_get_ledger_options: '获取记账选项', accounting_create_transaction: '新增账目', accounting_list_transactions: '查询账单', accounting_get_transaction: '查看账目详情', accounting_get_statistics: '查询统计' } as Record<string, string>)[tool] || tool }
+function toolLabel(tool: string) { return ({ accounting_get_context: '获取可用账本', accounting_get_ledger_options: '获取记账选项', accounting_create_transaction: '新增账目', accounting_update_transaction: '修改账目', accounting_delete_transaction: '删除账目', accounting_restore_transaction: '恢复账目', accounting_list_transactions: '查询账单', accounting_get_transaction: '查看账目详情', accounting_get_statistics: '查询统计' } as Record<string, string>)[tool] || tool }
+function outcomeLabel(outcome: string) { return ({ CREATED: '已入账', UPDATED: '已修改', DELETED: '已删除', RESTORED: '已恢复', ERROR: '失败', SUCCESS: '成功' } as Record<string, string>)[outcome] || outcome }
 </script>
 
 <style scoped>

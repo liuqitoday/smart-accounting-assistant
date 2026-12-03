@@ -1,5 +1,5 @@
 import { nextTick } from 'vue'
-import { createRouter, createWebHistory } from 'vue-router'
+import { createRouter, createWebHistory, type RouteLocationNormalized } from 'vue-router'
 import { useAuthStore } from '@/stores/auth'
 import { useLedgerStore } from '@/stores/ledger'
 import { useNavigation } from '@/stores/navigation'
@@ -7,11 +7,17 @@ import { closeModalsForNavigation } from '@/utils/modalHistory'
 
 const navigation = useNavigation()
 
+function isTransactionQueryChange(to: RouteLocationNormalized, from: RouteLocationNormalized): boolean {
+  return to.name === 'transactions' && from.name === to.name && from.path === to.path && from.hash === to.hash
+}
+
 const router = createRouter({
   history: createWebHistory(),
-  async scrollBehavior(to, _from, savedPosition) {
+  async scrollBehavior(to, from, savedPosition) {
     await nextTick()
-    return savedPosition || navigation.position(to.fullPath) || { left: 0, top: 0 }
+    if (savedPosition) return savedPosition
+    if (isTransactionQueryChange(to, from)) return false
+    return navigation.position(to.fullPath) || { left: 0, top: 0 }
   },
   routes: [
     { path: '/', redirect: '/dashboard' },
@@ -60,14 +66,16 @@ router.beforeEach(async (to, from) => {
   return true
 })
 
-router.afterEach(async to => {
+router.afterEach(async (to, from, failure) => {
+  if (failure) return
   navigation.remember(to.path, to.fullPath)
   const title = typeof to.meta.title === 'string' ? to.meta.title : '记账助手'
   document.title = title === '记账助手' ? title : `${title} · 记账助手`
-  if (to.query.focus) return
+  if (to.fullPath === from.fullPath || to.query.focus || isTransactionQueryChange(to, from)) return
 
   await nextTick()
   window.requestAnimationFrame(() => {
+    if (router.currentRoute.value.fullPath !== to.fullPath) return
     const heading = document.querySelector<HTMLElement>('main h1')
     if (!heading) return
     const hadTabindex = heading.hasAttribute('tabindex')

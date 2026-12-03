@@ -40,7 +40,7 @@
 
 **CSV 导入导出** - 支持外部数据导入，支持按条件筛选导出
 
-**MCP Agent 接入** - 通过标准 MCP 工具让各类 Agent 记账、查明细和统计；支持远程 Streamable HTTP、本地 stdio 桥接和按账本授权的专用令牌，见 [MCP 接入指南](docs/MCP.md)
+**MCP Agent 接入** - 通过标准 MCP 工具让各类 Agent 新增、查询、修改、软删除和恢复账目，并读取统计；支持远程 Streamable HTTP、本地 stdio 桥接和按账本授权的专用令牌，见 [MCP 接入指南](docs/MCP.md)
 
 **安全可靠** - 密码加密存储、Session + Remember-me 双重登录态、CSRF 防护
 

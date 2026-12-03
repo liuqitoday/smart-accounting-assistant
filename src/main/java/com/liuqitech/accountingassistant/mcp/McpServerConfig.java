@@ -57,7 +57,7 @@ public class McpServerConfig {
             definition.validate(args);
             requestId = (String) args.get("clientRequestId");
             Object data = facade.execute(definition.name(), caller, args);
-            if (definition.name().equals("accounting_create_transaction")) {
+            if (definition.write()) {
                 transactionId = ((Number) ((Map<?, ?>) data).get("transactionId")).longValue();
             }
             String json = mapper.writeValueAsString(Map.of("ok", true, "data", data));

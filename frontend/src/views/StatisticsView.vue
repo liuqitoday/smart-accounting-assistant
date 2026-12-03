@@ -14,7 +14,7 @@
     </RouterLink>
 
     <section class="section-stack">
-      <div ref="periodTabsRef" class="pill-tabs period-tabs t-tabs" role="tablist">
+      <div ref="periodTabsRef" class="pill-tabs period-tabs t-tabs" role="tablist" aria-label="统计周期">
         <span class="t-tabs-pill" aria-hidden="true"></span>
         <button
           v-for="item in periods"
@@ -33,35 +33,44 @@
         </button>
       </div>
 
-      <div v-if="summaryError" class="module-notice" role="alert"><span>{{ summaryError }}</span><button class="button ghost compact" type="button" @click="loadSummary">重试汇总</button></div>
-      <p v-if="summaryLoading && summary" class="refresh-status" role="status">正在更新汇总，当前显示上次结果</p>
-      <div id="statistics-period-panel" class="grid cols-4" role="tabpanel" :aria-labelledby="activePeriodTabId">
-        <div class="card stat-card">
-          <span class="stat-label">收入</span>
-          <SkeletonBlock v-if="summaryLoading && !summary" style="height: 32px; width: 85%" />
-          <AnimatedNumber v-else-if="summary" class="stat-value positive" :value="formatMoney(summary?.totalIncome)" />
-          <span v-if="!summaryLoading && !summary" class="stat-value">—</span>
-          <StatDelta v-if="summary" :pct="summary?.incomeChangePct ?? null" :invert="false" />
-        </div>
-        <div class="card stat-card">
-          <span class="stat-label">支出</span>
-          <SkeletonBlock v-if="summaryLoading && !summary" style="height: 32px; width: 85%" />
-          <AnimatedNumber v-else-if="summary" class="stat-value negative" :value="formatMoney(summary?.totalExpense)" />
-          <span v-if="!summaryLoading && !summary" class="stat-value">—</span>
-          <StatDelta v-if="summary" :pct="summary?.expenseChangePct ?? null" :invert="true" />
-        </div>
-        <div class="card stat-card">
-          <span class="stat-label">结余</span>
-          <SkeletonBlock v-if="summaryLoading && !summary" style="height: 32px; width: 85%" />
-          <AnimatedNumber v-else-if="summary" class="stat-value" :class="balanceClass" :value="formatMoney(summary?.balance)" />
-          <span v-if="!summaryLoading && !summary" class="stat-value">—</span>
-          <StatDelta v-if="summary" :pct="balanceChangePct" :invert="false" />
-        </div>
-        <div class="card stat-card">
-          <span class="stat-label">交易笔数</span>
-          <SkeletonBlock v-if="summaryLoading && !summary" style="height: 32px; width: 60%" />
-          <AnimatedNumber v-else-if="summary" class="stat-value" :value="summary.transactionCount" />
-          <span v-else class="stat-value">—</span>
+      <div id="statistics-period-panel" role="tabpanel" aria-labelledby="statistics-summary-context">
+        <StatisticsStatus
+          class="summary-status"
+          context-id="statistics-summary-context"
+          :context="`${periodLabel(displayedSummary?.period ?? period)}汇总`"
+          :loading="summaryLoading && !!summary"
+          :error="summaryError"
+          retry-label="重试汇总"
+          @retry="loadSummary"
+        />
+        <div class="grid cols-4">
+          <div class="card stat-card">
+            <span class="stat-label">收入</span>
+            <SkeletonBlock v-if="summaryLoading && !summary" style="height: 32px; width: 85%" />
+            <StatisticsNumber v-else-if="summary" class="stat-value positive" :value="formatMoney(summary.totalIncome)" />
+            <span v-else class="stat-value">—</span>
+            <StatDelta v-if="summary" :pct="summary.incomeChangePct ?? null" :invert="false" />
+          </div>
+          <div class="card stat-card">
+            <span class="stat-label">支出</span>
+            <SkeletonBlock v-if="summaryLoading && !summary" style="height: 32px; width: 85%" />
+            <StatisticsNumber v-else-if="summary" class="stat-value negative" :value="formatMoney(summary.totalExpense)" />
+            <span v-else class="stat-value">—</span>
+            <StatDelta v-if="summary" :pct="summary.expenseChangePct ?? null" :invert="true" />
+          </div>
+          <div class="card stat-card">
+            <span class="stat-label">结余</span>
+            <SkeletonBlock v-if="summaryLoading && !summary" style="height: 32px; width: 85%" />
+            <StatisticsNumber v-else-if="summary" class="stat-value" :class="balanceClass" :value="formatMoney(summary.balance)" />
+            <span v-else class="stat-value">—</span>
+            <StatDelta v-if="summary" :pct="balanceChangePct" :invert="false" />
+          </div>
+          <div class="card stat-card">
+            <span class="stat-label">交易笔数</span>
+            <SkeletonBlock v-if="summaryLoading && !summary" style="height: 32px; width: 60%" />
+            <StatisticsNumber v-else-if="summary" class="stat-value" :value="summary.transactionCount" />
+            <span v-else class="stat-value">—</span>
+          </div>
         </div>
       </div>
 
@@ -69,7 +78,7 @@
         <section class="panel">
           <div class="panel-header">
             <h2 class="panel-title">分类构成</h2>
-            <div ref="categoryTabsRef" class="pill-tabs category-toggle t-tabs" role="tablist">
+            <div ref="categoryTabsRef" class="pill-tabs category-toggle t-tabs" role="tablist" aria-label="分类统计收支类型">
               <span class="t-tabs-pill" aria-hidden="true"></span>
               <button
                 v-for="t in categoryTypes"
@@ -88,13 +97,25 @@
               </button>
             </div>
           </div>
-          <div id="category-chart-panel" role="tabpanel" :aria-labelledby="activeCategoryTabId">
-            <div v-if="categoryError" class="module-notice" role="alert"><span>{{ categoryError }}</span><button class="button ghost compact" type="button" @click="loadCategory">重试分类</button></div>
-            <p v-if="categoryLoading && categoryLoaded" class="refresh-status" role="status">正在更新分类，当前显示上次结果</p>
-            <div v-if="categoryLoading && !categoryLoaded" class="chart-state chart-skeleton" role="status" aria-label="正在加载分类统计"><SkeletonBlock style="height: 220px; width: 100%" /></div>
+          <div id="category-chart-panel" role="tabpanel" aria-labelledby="statistics-category-context" @keydown.esc="clearCategorySelection">
+            <StatisticsStatus
+              context-id="statistics-category-context"
+              :context="categoryContext"
+              :loading="categoryLoading && !!displayedCategory"
+              :error="categoryError"
+              retry-label="重试分类"
+              @retry="loadCategory"
+            />
+            <div v-if="categoryLoading && !displayedCategory" class="chart-state chart-skeleton" role="status" aria-label="正在加载分类统计"><SkeletonBlock style="height: 220px; width: 100%" /></div>
             <template v-else-if="categoryStats.length">
               <div class="chart-box">
-                <canvas ref="categoryCanvas" role="img" :aria-label="categoryChartLabel" />
+                <DoughnutChart
+                  :label="categoryChartLabel"
+                  :series="categorySeries"
+                  :active-index="activeCategoryIndex"
+                  @preview="previewCategorySlice"
+                  @activate="selectCategorySlice"
+                />
               </div>
               <div class="table-wrap category-table-wrap">
                 <table class="data-table">
@@ -107,8 +128,27 @@
                     </tr>
                   </thead>
                   <tbody>
-                    <tr v-for="item in categoryStats" :key="item.categoryId">
-                      <td data-label="分类">{{ categoryLabel(item) }}</td>
+                    <tr
+                      v-for="(item, index) in categoryStats"
+                      :key="item.categoryId"
+                      class="category-row"
+                      :class="{ 'is-chart-active': activeCategory === item.categoryId }"
+                      @pointerenter="previewCategoryRow($event, item.categoryId)"
+                      @pointerleave="previewCategoryRow($event, null)"
+                      @click="toggleCategorySelection(item.categoryId, $event.detail > 0)"
+                    >
+                      <td data-label="分类">
+                        <button
+                          type="button"
+                          class="category-row-button"
+                          :aria-pressed="selectedCategory === item.categoryId"
+                          @focus="previewCategoryFocus($event, item.categoryId)"
+                          @blur="endCategoryFocus"
+                        >
+                          <span class="category-dot" :style="{ backgroundColor: seriesColor(index) }" aria-hidden="true" />
+                          {{ categoryLabel(item) }}
+                        </button>
+                      </td>
                       <td data-label="金额" class="num">{{ formatMoney(item.amount) }}</td>
                       <td data-label="占比" class="num">{{ formatPercent(item.percentage) }}%</td>
                       <td data-label="笔数">{{ item.transactionCount }}</td>
@@ -117,7 +157,7 @@
                 </table>
               </div>
             </template>
-            <div v-else-if="categoryLoaded" class="empty-state chart-state">
+            <div v-else-if="displayedCategory" class="empty-state chart-state">
               暂无分类统计
               <RouterLink class="empty-action" :to="{ name: 'dashboard' }">去记一笔</RouterLink>
             </div>
@@ -125,16 +165,21 @@
         </section>
 
         <section class="panel">
-          <div class="panel-header">
-            <h2 class="panel-title">{{ trendConfig.title }}</h2>
+          <div class="panel-header statistics-panel-heading">
+            <h2 class="panel-title">{{ trendTitle }}</h2>
+            <StatisticsStatus
+              class="heading-status"
+              :loading="trendLoading && !!displayedTrend"
+              :error="trendError"
+              retry-label="重试趋势"
+              @retry="loadTrend"
+            />
           </div>
-          <div v-if="trendError" class="module-notice" role="alert"><span>{{ trendError }}</span><button class="button ghost compact" type="button" @click="loadTrend">重试趋势</button></div>
-          <p v-if="trendLoading && trendLoaded" class="refresh-status" role="status">正在更新趋势，当前显示上次结果</p>
-          <div v-if="trendLoading && !trendLoaded" class="chart-state chart-skeleton" role="status" aria-label="正在加载趋势"><SkeletonBlock style="height: 220px; width: 100%" /></div>
+          <div v-if="trendLoading && !displayedTrend" class="chart-state chart-skeleton" role="status" aria-label="正在加载趋势"><SkeletonBlock style="height: 220px; width: 100%" /></div>
           <div v-else-if="trendData.length" class="chart-box">
             <canvas ref="trendCanvas" role="img" :aria-label="trendChartLabel" />
           </div>
-          <div v-else-if="trendLoaded" class="empty-state chart-state">
+          <div v-else-if="displayedTrend" class="empty-state chart-state">
             暂无趋势数据
             <RouterLink class="empty-action" :to="{ name: 'dashboard' }">去记一笔</RouterLink>
           </div>
@@ -142,13 +187,18 @@
       </div>
 
       <section class="panel top-expenses-section">
-        <div class="panel-header">
-          <h2 class="panel-title">大额支出</h2>
+        <div class="panel-header statistics-panel-heading">
+          <h2 class="panel-title">{{ periodLabel(displayedExpenses?.period ?? period) }}大额支出</h2>
+          <StatisticsStatus
+            class="heading-status"
+            :loading="expensesLoading && !!displayedExpenses"
+            :error="expensesError"
+            retry-label="重试大额支出"
+            @retry="loadExpenses"
+          />
         </div>
-        <div v-if="expensesError" class="module-notice" role="alert"><span>{{ expensesError }}</span><button class="button ghost compact" type="button" @click="loadExpenses">重试大额支出</button></div>
-        <p v-if="expensesLoading && expensesLoaded" class="refresh-status" role="status">正在更新大额支出，当前显示上次结果</p>
-        <div v-if="expensesLoading && !expensesLoaded" class="expense-skeleton" role="status" aria-label="正在加载大额支出"><SkeletonBlock v-for="row in 3" :key="row" style="height: 48px; width: 100%" /></div>
-        <div v-else-if="expensesLoaded && !topExpenses.length" class="empty-state coins">暂无支出记录</div>
+        <div v-if="expensesLoading && !displayedExpenses" class="expense-skeleton" role="status" aria-label="正在加载大额支出"><SkeletonBlock v-for="row in 3" :key="row" style="height: 48px; width: 100%" /></div>
+        <div v-else-if="displayedExpenses && !topExpenses.length" class="empty-state coins">暂无支出记录</div>
         <ol v-else-if="topExpenses.length" class="rank-list">
           <li v-for="(t, i) in topExpenses" :key="t.id" class="rank-item">
             <span class="rank-num" :class="'rank-' + (i + 1)">#{{ i + 1 }}</span>
@@ -169,15 +219,13 @@
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, onActivated, onBeforeUnmount, ref, shallowRef } from 'vue'
+import { computed, nextTick, onActivated, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
 import { ChevronRight, MessagesSquare } from 'lucide-vue-next'
 import {
-  ArcElement,
   BarController,
   BarElement,
   CategoryScale,
   Chart,
-  DoughnutController,
   Legend,
   LinearScale,
   LineController,
@@ -186,24 +234,25 @@ import {
   Tooltip
 } from 'chart.js'
 import { statisticsApi } from '@/api'
+import DoughnutChart from '@/components/DoughnutChart.vue'
 import SkeletonBlock from '@/components/SkeletonBlock.vue'
 import { useDataRefresh } from '@/composables/useDataRefresh'
-import AnimatedNumber from '@/components/AnimatedNumber.vue'
+import { useDoughnutSelection } from '@/composables/useDoughnutSelection'
 import MessageBanner from '@/components/MessageBanner.vue'
 import PageHeader from '@/components/PageHeader.vue'
 import StatDelta from '@/components/StatDelta.vue'
+import StatisticsNumber from '@/components/StatisticsNumber.vue'
+import StatisticsStatus from '@/components/StatisticsStatus.vue'
 import { useMessage } from '@/composables/useMessage'
-import type { CategoryStatistic, StatisticsSummary, Transaction, TransactionType, TrendData } from '@/types'
-import { baseChartOptions, currencyTooltip, seriesColors } from '@/utils/chartTheme'
+import type { CategoryStatistic, StatisticsSummary, Transaction, TrendData } from '@/types'
+import { baseChartOptions, currencyTooltip, seriesColor } from '@/utils/chartTheme'
 import { formatDate, formatMoney, formatPercent, toNumber } from '@/utils/format'
 import { useSlidingTabs } from '@/utils/slidingTabs'
 
 Chart.register(
-  ArcElement,
   BarController,
   BarElement,
   CategoryScale,
-  DoughnutController,
   Legend,
   LinearScale,
   LineController,
@@ -217,45 +266,67 @@ const periods = [
   { value: 'last_3_months', label: '近 3 月' },
   { value: 'last_6_months', label: '近 6 月' },
   { value: 'current_year', label: '今年' }
-]
+] as const
 
-const categoryTypes: Array<{ value: TransactionType; label: string }> = [
+const categoryTypes = [
   { value: 'EXPENSE', label: '支出' },
   { value: 'INCOME', label: '收入' }
-]
+] as const
 
-const period = ref('current_month')
-const categoryType = ref<TransactionType>('EXPENSE')
+type StatisticsPeriod = typeof periods[number]['value']
+type CategoryType = typeof categoryTypes[number]['value']
+
+const period = ref<StatisticsPeriod>('current_month')
+const categoryType = ref<CategoryType>('EXPENSE')
 const summaryLoading = ref(false)
 const categoryLoading = ref(false)
 const trendLoading = ref(false)
 const expensesLoading = ref(false)
-const categoryLoaded = ref(false)
-const trendLoaded = ref(false)
-const expensesLoaded = ref(false)
 const summaryError = ref('')
 const categoryError = ref('')
 const trendError = ref('')
 const expensesError = ref('')
-const displayedTrendDaily = ref(true)
-const summary = ref<StatisticsSummary | null>(null)
-const categoryStats = ref<CategoryStatistic[]>([])
-const trendData = ref<TrendData[]>([])
-const topExpenses = ref<Transaction[]>([])
-const categoryCanvas = ref<HTMLCanvasElement | null>(null)
+const displayedSummary = shallowRef<{ period: StatisticsPeriod; data: StatisticsSummary } | null>(null)
+const displayedCategory = shallowRef<{ period: StatisticsPeriod; type: CategoryType; data: CategoryStatistic[] } | null>(null)
+const displayedTrend = shallowRef<{ config: ReturnType<typeof trendConfig>; data: TrendData[] } | null>(null)
+const displayedExpenses = shallowRef<{ period: StatisticsPeriod; data: Transaction[] } | null>(null)
+const summary = computed(() => displayedSummary.value?.data)
+const categoryStats = computed(() => displayedCategory.value?.data ?? [])
+const categorySeries = computed(() => categoryStats.value.map(item => ({
+  label: categoryLabel(item), value: toNumber(item.amount), displayValue: formatMoney(item.amount)
+})))
+const trendData = computed(() => displayedTrend.value?.data ?? [])
+const topExpenses = computed(() => displayedExpenses.value?.data ?? [])
 const trendCanvas = ref<HTMLCanvasElement | null>(null)
 // Chart 实例是重型外部对象，深响应式代理无意义且拖慢销毁/重建，用 shallowRef 存
-const categoryChart = shallowRef<Chart | null>(null)
 const trendChart = shallowRef<Chart | null>(null)
 const { message, clear } = useMessage()
+const {
+  active: activeCategory,
+  selected: selectedCategory,
+  previewPointer: previewCategoryPointer,
+  previewRow: previewCategoryRow,
+  previewFocus: previewCategoryFocus,
+  endFocus: endCategoryFocus,
+  toggle: toggleCategorySelection,
+  clear: clearCategorySelection,
+  keep: keepCategorySelection
+} = useDoughnutSelection()
+const activeCategoryIndex = computed(() => {
+  if (activeCategory.value === null) return null
+  const index = categoryStats.value.findIndex(item => item.categoryId === activeCategory.value)
+  return index < 0 ? null : index
+})
 const { tabsRef: periodTabsRef, syncTabs: syncPeriodTabs, handleTabKeydown: handlePeriodTabKeydown } = useSlidingTabs(index => {
   const target = periods[index]
   if (target) selectPeriod(target.value)
 })
+void periodTabsRef
 const { tabsRef: categoryTabsRef, syncTabs: syncCategoryTabs, handleTabKeydown: handleCategoryTabKeydown } = useSlidingTabs(index => {
   const target = categoryTypes[index]
   if (target) selectCategoryType(target.value)
 })
+void categoryTabsRef
 
 // 竞态守卫：快速切换周期/类型时，仅最后一次发起的请求允许落值
 let summarySeq = 0
@@ -265,24 +336,31 @@ let expensesSeq = 0
 let trendChartType: 'bar' | 'line' | null = null
 
 const balanceClass = computed(() => (toNumber(summary.value?.balance) >= 0 ? 'positive' : 'negative'))
-const activePeriodTabId = computed(() => `period-tab-${period.value}`)
-const activeCategoryTabId = computed(() => `category-tab-${categoryType.value.toLowerCase()}`)
+const categoryContext = computed(() => {
+  const actualPeriod = displayedCategory.value?.period ?? period.value
+  const actualType = displayedCategory.value?.type ?? categoryType.value
+  return `${periodLabel(actualPeriod)} · ${actualType === 'INCOME' ? '收入' : '支出'}分类`
+})
 const categoryChartLabel = computed(() => {
-  const typeLabel = categoryType.value === 'INCOME' ? '收入' : '支出'
   const details = categoryStats.value.map(item => (
     `${categoryLabel(item)} ${formatMoney(item.amount)}，占比 ${formatPercent(item.percentage)}%，${item.transactionCount} 笔`
   ))
-  return `${typeLabel}分类构成。${details.join('；')}`
+  return `${categoryContext.value}构成。${details.join('；')}`
 })
+const trendTitle = computed(() => (displayedTrend.value?.config ?? trendConfig(period.value)).title)
 const trendChartLabel = computed(() => {
   const details = trendData.value.map(item => (
     `${item.month}：收入 ${formatMoney(item.income)}，支出 ${formatMoney(item.expense)}，结余 ${formatMoney(item.balance)}`
   ))
-  return `${trendConfig.value.title}。${details.join('；')}`
+  return `${trendTitle.value}。${details.join('；')}`
 })
 
-const trendConfig = computed(() => {
-  switch (period.value) {
+function periodLabel(value: StatisticsPeriod): string {
+  return periods.find(item => item.value === value)?.label ?? value
+}
+
+function trendConfig(value: StatisticsPeriod) {
+  switch (value) {
     case 'current_month':
       return { daily: true, months: 0, title: '本月每日趋势' }
     case 'last_3_months':
@@ -291,10 +369,8 @@ const trendConfig = computed(() => {
       return { daily: false, months: 6, title: '近 6 月趋势' }
     case 'current_year':
       return { daily: false, months: new Date().getMonth() + 1, title: '今年趋势' }
-    default:
-      return { daily: false, months: 6, title: '趋势' }
   }
-})
+}
 
 /** 结余环比：由当期结余与上一同期结余推导（结余上升为好） */
 const balanceChangePct = computed<number | null>(() => {
@@ -305,31 +381,40 @@ const balanceChangePct = computed<number | null>(() => {
 })
 
 useDataRefresh(loadAll)
+watch(displayedCategory, (next, previous) => {
+  if (next?.type !== previous?.type || next?.period !== previous?.period) clearCategorySelection()
+  else keepCategorySelection(new Set(next?.data.map(item => item.categoryId)))
+})
+watch(displayedTrend, renderTrendChart, { flush: 'post' })
 onActivated(() => {
   syncPeriodTabs(false)
   syncCategoryTabs(false)
-  void nextTick(() => {
-    categoryChart.value?.resize()
-    trendChart.value?.resize()
-  })
+  void nextTick(() => trendChart.value?.resize())
 })
 onBeforeUnmount(() => {
   summarySeq++
   categorySeq++
   trendSeq++
   expensesSeq++
-  categoryChart.value?.destroy()
   trendChart.value?.destroy()
 })
 
-function selectPeriod(value: string): void {
+function previewCategorySlice(index: number | null): void {
+  previewCategoryPointer(index === null ? null : categoryStats.value[index]?.categoryId ?? null)
+}
+
+function selectCategorySlice(index: number | null): void {
+  toggleCategorySelection(index === null ? null : categoryStats.value[index]?.categoryId ?? null)
+}
+
+function selectPeriod(value: StatisticsPeriod): void {
   if (period.value === value) return
   period.value = value
   syncPeriodTabs()
   void loadAll()
 }
 
-function selectCategoryType(value: TransactionType): void {
+function selectCategoryType(value: CategoryType): void {
   if (categoryType.value === value) return
   categoryType.value = value
   syncCategoryTabs()
@@ -343,13 +428,14 @@ async function loadAll(): Promise<void> {
 
 async function loadSummary(): Promise<void> {
   const sequence = ++summarySeq
+  const requestedPeriod = period.value
   summaryLoading.value = true
   summaryError.value = ''
   try {
-    const result = await statisticsApi.summary(period.value)
-    if (sequence === summarySeq) summary.value = result
+    const data = await statisticsApi.summary(requestedPeriod)
+    if (sequence === summarySeq) displayedSummary.value = { period: requestedPeriod, data }
   } catch {
-    if (sequence === summarySeq) summaryError.value = summary.value ? '汇总更新失败，当前保留上次结果。' : '收支汇总加载失败。'
+    if (sequence === summarySeq) summaryError.value = displayedSummary.value ? '汇总更新失败' : '收支汇总加载失败'
   } finally {
     if (sequence === summarySeq) summaryLoading.value = false
   }
@@ -357,18 +443,15 @@ async function loadSummary(): Promise<void> {
 
 async function loadCategory(): Promise<void> {
   const sequence = ++categorySeq
+  const requestedPeriod = period.value
+  const requestedType = categoryType.value
   categoryLoading.value = true
   categoryError.value = ''
   try {
-    const result = await statisticsApi.byCategory(period.value, categoryType.value)
-    if (sequence !== categorySeq) return
-    categoryStats.value = result
-    categoryLoaded.value = true
-    categoryLoading.value = false
-    await nextTick()
-    if (sequence === categorySeq) renderCategoryChart()
+    const data = await statisticsApi.byCategory(requestedPeriod, requestedType)
+    if (sequence === categorySeq) displayedCategory.value = { period: requestedPeriod, type: requestedType, data }
   } catch {
-    if (sequence === categorySeq) categoryError.value = categoryLoaded.value ? '分类更新失败，当前保留上次结果。' : '分类统计加载失败。'
+    if (sequence === categorySeq) categoryError.value = displayedCategory.value ? '分类更新失败' : '分类统计加载失败'
   } finally {
     if (sequence === categorySeq) categoryLoading.value = false
   }
@@ -376,20 +459,15 @@ async function loadCategory(): Promise<void> {
 
 async function loadTrend(): Promise<void> {
   const sequence = ++trendSeq
-  const config = trendConfig.value
+  const requestedPeriod = period.value
+  const config = trendConfig(requestedPeriod)
   trendLoading.value = true
   trendError.value = ''
   try {
-    const result = await (config.daily ? statisticsApi.dailyTrend(period.value) : statisticsApi.trend(config.months))
-    if (sequence !== trendSeq) return
-    trendData.value = result
-    displayedTrendDaily.value = config.daily
-    trendLoaded.value = true
-    trendLoading.value = false
-    await nextTick()
-    if (sequence === trendSeq) renderTrendChart()
+    const data = await (config.daily ? statisticsApi.dailyTrend(requestedPeriod) : statisticsApi.trend(config.months))
+    if (sequence === trendSeq) displayedTrend.value = { config, data }
   } catch {
-    if (sequence === trendSeq) trendError.value = trendLoaded.value ? '趋势更新失败，当前保留上次结果。' : '收支趋势加载失败。'
+    if (sequence === trendSeq) trendError.value = displayedTrend.value ? '趋势更新失败' : '收支趋势加载失败'
   } finally {
     if (sequence === trendSeq) trendLoading.value = false
   }
@@ -397,57 +475,17 @@ async function loadTrend(): Promise<void> {
 
 async function loadExpenses(): Promise<void> {
   const sequence = ++expensesSeq
+  const requestedPeriod = period.value
   expensesLoading.value = true
   expensesError.value = ''
   try {
-    const result = await statisticsApi.topExpenses(period.value)
-    if (sequence !== expensesSeq) return
-    topExpenses.value = result
-    expensesLoaded.value = true
+    const data = await statisticsApi.topExpenses(requestedPeriod)
+    if (sequence === expensesSeq) displayedExpenses.value = { period: requestedPeriod, data }
   } catch {
-    if (sequence === expensesSeq) expensesError.value = expensesLoaded.value ? '大额支出更新失败，当前保留上次结果。' : '大额支出加载失败。'
+    if (sequence === expensesSeq) expensesError.value = displayedExpenses.value ? '大额支出更新失败' : '大额支出加载失败'
   } finally {
     if (sequence === expensesSeq) expensesLoading.value = false
   }
-}
-
-function renderCategoryChart(): void {
-  if (!categoryStats.value.length) {
-    categoryChart.value?.destroy()
-    categoryChart.value = null
-    return
-  }
-  if (!categoryCanvas.value) return
-  if (categoryChart.value && categoryChart.value.canvas === categoryCanvas.value) {
-    categoryChart.value.data.labels = categoryStats.value.map(categoryLabel)
-    categoryChart.value.data.datasets[0].data = categoryStats.value.map(item => toNumber(item.amount))
-    categoryChart.value.data.datasets[0].backgroundColor = seriesColors(categoryStats.value.length)
-    categoryChart.value.update('none')
-    return
-  }
-  categoryChart.value?.destroy()
-  categoryChart.value = new Chart(categoryCanvas.value, {
-    type: 'doughnut',
-    data: {
-      labels: categoryStats.value.map(categoryLabel),
-      datasets: [
-        {
-          data: categoryStats.value.map(item => toNumber(item.amount)),
-          // seriesColors 按条目数循环取色，条目 > 8 时图例与图块颜色保持一致
-          backgroundColor: seriesColors(categoryStats.value.length),
-          borderColor: '#FFFDF8',
-          borderWidth: 2
-        }
-      ]
-    },
-    options: {
-      ...baseChartOptions(),
-      plugins: {
-        ...baseChartOptions().plugins,
-        tooltip: currencyTooltip<'doughnut'>()
-      }
-    }
-  })
 }
 
 function renderTrendChart(): void {
@@ -458,9 +496,10 @@ function renderTrendChart(): void {
     return
   }
   if (!trendCanvas.value) return
-  const nextType = displayedTrendDaily.value ? 'bar' : 'line'
+  const daily = displayedTrend.value?.config.daily
+  const nextType = daily ? 'bar' : 'line'
   if (trendChart.value && trendChartType === nextType && trendChart.value.canvas === trendCanvas.value) {
-    trendChart.value.data.labels = trendData.value.map(item => displayedTrendDaily.value ? formatDayLabel(item.month) : item.month)
+    trendChart.value.data.labels = trendData.value.map(item => daily ? formatDayLabel(item.month) : item.month)
     const values = [trendData.value.map(item => toNumber(item.income)), trendData.value.map(item => toNumber(item.expense)), trendData.value.map(item => toNumber(item.balance))]
     trendChart.value.data.datasets.forEach((dataset, index) => { dataset.data = values[index] })
     trendChart.value.update('none')
@@ -468,8 +507,9 @@ function renderTrendChart(): void {
   }
   trendChart.value?.destroy()
   trendChartType = nextType
+  const chartOptions = baseChartOptions()
 
-  if (displayedTrendDaily.value) {
+  if (daily) {
     trendChart.value = new Chart(trendCanvas.value, {
       type: 'bar',
       data: {
@@ -480,9 +520,9 @@ function renderTrendChart(): void {
         ]
       },
       options: {
-        ...baseChartOptions(),
+        ...chartOptions,
         plugins: {
-          ...baseChartOptions().plugins,
+          ...chartOptions.plugins,
           tooltip: currencyTooltip<'bar'>()
         },
         scales: { y: { beginAtZero: true } }
@@ -521,9 +561,9 @@ function renderTrendChart(): void {
       ]
     },
     options: {
-      ...baseChartOptions(),
+      ...chartOptions,
       plugins: {
-        ...baseChartOptions().plugins,
+        ...chartOptions.plugins,
         tooltip: currencyTooltip<'line'>()
       },
       scales: { y: { beginAtZero: true } }
@@ -547,8 +587,9 @@ function categoryName(t: Transaction): string {
 </script>
 
 <style scoped>
-.module-notice { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 16px; color: var(--color-danger-text); font-size: 14px; }
-.refresh-status { margin: 0; padding: 8px 16px; color: var(--color-muted); font-size: 14px; }
+.stats-status.summary-status, .stats-status.heading-status { padding-inline: 0; }
+.statistics-panel-heading { flex-direction: row; align-items: center; flex-wrap: wrap; }
+.heading-status { justify-content: flex-end; }
 .chart-skeleton { padding: 20px; }
 .expense-skeleton { display: grid; gap: 12px; padding: 20px; }
 .top-expenses-section {
@@ -697,6 +738,43 @@ function categoryName(t: Transaction): string {
 
 .category-table-wrap .data-table th {
   font-size: 12px;
+}
+
+.category-row {
+  cursor: pointer;
+  transition: background-color 140ms ease-out;
+}
+
+.category-row.is-chart-active {
+  background-color: var(--color-primary-soft);
+}
+
+.category-row-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 100%;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: none;
+  text-align: left;
+  color: inherit;
+}
+
+.category-row-button:focus-visible {
+  outline: 2px solid var(--color-primary-text);
+  outline-offset: 3px;
+}
+
+.category-dot {
+  flex: 0 0 10px;
+  height: 10px;
+  border-radius: 50%;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .category-row { transition: none; }
 }
 
 @media (max-width: 820px) {

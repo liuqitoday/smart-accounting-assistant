@@ -39,6 +39,8 @@ public class TransactionDto {
     private LocalDate recurringOccurrenceDate;
     private LocalDateTime createdAt;
     private LocalDateTime updatedAt;
+    private Long version;
+    private LocalDateTime deletedAt;
     private List<TagDto> tags;
 
     public TransactionDto() {}
@@ -233,6 +235,22 @@ public class TransactionDto {
 
     public void setUpdatedAt(LocalDateTime updatedAt) {
         this.updatedAt = updatedAt;
+    }
+
+    public Long getVersion() {
+        return version;
+    }
+
+    public void setVersion(Long version) {
+        this.version = version;
+    }
+
+    public LocalDateTime getDeletedAt() {
+        return deletedAt;
+    }
+
+    public void setDeletedAt(LocalDateTime deletedAt) {
+        this.deletedAt = deletedAt;
     }
 
     public List<TagDto> getTags() {

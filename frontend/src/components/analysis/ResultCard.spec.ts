@@ -1,12 +1,23 @@
-import { mount } from '@vue/test-utils'
+import { flushPromises, mount } from '@vue/test-utils'
 import { describe, expect, it, vi } from 'vitest'
 import ResultCard from './ResultCard.vue'
-import type { AnalysisAggregateResult, AnalysisBreakdownResult, AnalysisUnknownResult } from '@/types'
+import type { AnalysisAggregateResult, AnalysisBreakdownResult, AnalysisQueryResult, AnalysisUnknownResult } from '@/types'
 
+const charts = vi.hoisted(() => ({ options: vi.fn(), active: vi.fn(), hit: vi.fn() }))
 vi.mock('chart.js', () => {
   class Chart {
     static register(): void {}
+    data: { labels: string[]; datasets: { data: number[] }[] }
+    constructor(_canvas: HTMLCanvasElement, configuration: { options: unknown; data: Chart['data'] }) {
+      this.data = configuration.data
+      charts.options(configuration.options)
+    }
     destroy(): void {}
+    update(): void {}
+    render(): void {}
+    getDatasetMeta() { return { data: this.data.datasets[0].data.map(() => ({ tooltipPosition: () => ({ x: 1, y: 1 }) })) } }
+    getElementsAtEventForMode() { return charts.hit() ?? [] }
+    setActiveElements(elements: unknown) { charts.active(elements) }
   }
   return {
     Chart,
@@ -50,6 +61,31 @@ describe('ResultCard', () => {
     const wrapper = mount(ResultCard, { props: { card } })
     expect(wrapper.text()).toContain('标签关联占比')
     expect(wrapper.text()).toContain('餐饮')
+    expect(charts.options).toHaveBeenLastCalledWith(expect.objectContaining({ animation: false }))
+  })
+
+  it('links the legacy breakdown legend with its own chart, and clears stale selection on replacement', async () => {
+    const card: AnalysisQueryResult = {
+      queryType: 'GROUP_BY', title: '分类笔数', metric: 'COUNT', rows: [['餐饮', 3], ['交通', 2]], rowCount: 2
+    }
+    const wrapper = mount(ResultCard, { props: { card } })
+    const [food, travel] = wrapper.findAll('.legend-button')
+    expect(food.text()).toContain('3 笔')
+    await food.trigger('pointerenter', { pointerType: 'mouse' })
+    expect(food.classes()).toContain('is-chart-active')
+    expect(charts.active).toHaveBeenLastCalledWith([{ datasetIndex: 0, index: 0 }])
+    await food.trigger('pointerleave', { pointerType: 'mouse' })
+
+    charts.hit.mockReturnValueOnce([{ index: 1 }])
+    wrapper.get('canvas').element.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 }))
+    await flushPromises()
+    expect(travel.attributes('aria-pressed')).toBe('true')
+    expect(charts.active).toHaveBeenLastCalledWith([{ datasetIndex: 0, index: 1 }])
+
+    await wrapper.setProps({ card: { ...card, rows: [['餐饮', 5]], rowCount: 1 } })
+    expect(wrapper.findAll('.legend-button')).toHaveLength(1)
+    expect(food.attributes('aria-pressed')).toBe('false')
+    expect(charts.active).toHaveBeenLastCalledWith([])
   })
 
   it('renders V2 aggregate with named values', () => {

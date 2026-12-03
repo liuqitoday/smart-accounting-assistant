@@ -25,21 +25,6 @@
       <div v-else-if="v1.queryType === 'TREND'" class="chart-wrap">
         <canvas ref="chartCanvas" role="img" :aria-label="chartAriaLabel" />
       </div>
-
-      <!-- GROUP_BY: 环形图 + 图例 -->
-      <div v-else-if="v1.queryType === 'GROUP_BY'">
-        <div v-if="v1.rows.length" class="chart-wrap donut">
-          <canvas ref="chartCanvas" role="img" :aria-label="chartAriaLabel" />
-        </div>
-        <ul v-if="v1.rows.length" class="legend-list">
-          <li v-for="(row, i) in v1.rows" :key="i">
-            <span class="legend-dot" :style="{ background: seriesColor(i) }" />
-            <span class="legend-label">{{ String(row[0] ?? '未知') }}</span>
-            <span class="legend-value">{{ formatMoney(toNumber(row[1] as number | string)) }}</span>
-          </li>
-        </ul>
-        <p v-if="!v1.rows.length" class="empty-row">该时间段没有符合条件的数据</p>
-      </div>
     </template>
 
     <template v-else-if="v2">
@@ -85,20 +70,6 @@
         </div>
       </dl>
 
-      <div v-else-if="v2.kind === 'BREAKDOWN'">
-        <div v-if="v2.rows.length" class="chart-wrap donut">
-          <canvas ref="chartCanvas" role="img" :aria-label="chartAriaLabel" />
-        </div>
-        <ul v-if="v2.rows.length" class="legend-list">
-          <li v-for="(row, i) in v2.rows" :key="i">
-            <span class="legend-dot" :style="{ background: seriesColor(i) }" />
-            <span class="legend-label">{{ row.label || '未知' }}</span>
-            <span class="legend-value">{{ formatAnalysisValue(row.value, v2.unit) }}</span>
-          </li>
-        </ul>
-        <p v-if="!v2.rows.length" class="empty-row">该时间段没有符合条件的数据</p>
-      </div>
-
       <div v-else-if="v2.kind === 'TREND'" class="chart-wrap">
         <canvas ref="chartCanvas" role="img" :aria-label="chartAriaLabel" />
       </div>
@@ -134,26 +105,58 @@
       <p v-else-if="v2.kind === 'UNKNOWN'" class="empty-row">
         {{ unknownWarning }}
       </p>
-
-      <button
-        v-if="canOpenTransactions"
-        type="button"
-        class="details-link"
-        @click="openTransactions"
-      >
-        查看明细
-      </button>
     </template>
+
+    <template v-if="breakdownSeries">
+      <div v-if="breakdownSeries.length" @keydown.esc="clearSelection">
+        <div class="chart-wrap donut">
+          <DoughnutChart
+            :label="chartAriaLabel"
+            :series="breakdownSeries"
+            :active-index="activeLegendIndex"
+            @preview="previewPointer"
+            @activate="toggleSelection"
+          />
+        </div>
+        <ul class="legend-list">
+          <li v-for="(item, index) in breakdownSeries" :key="index">
+            <button
+              type="button"
+              class="legend-button"
+              :class="{ 'is-chart-active': activeLegendIndex === index }"
+              :aria-pressed="selectedLegendIndex === index"
+              @pointerenter="previewRow($event, index)"
+              @pointerleave="previewRow($event, null)"
+              @focus="previewFocus($event, index)"
+              @blur="endFocus"
+              @click="toggleSelection(index, $event.detail > 0)"
+            >
+              <span class="legend-dot" :style="{ backgroundColor: seriesColor(index) }" aria-hidden="true" />
+              <span class="legend-label">{{ item.label }}</span>
+              <span class="legend-value">{{ item.displayValue }}</span>
+            </button>
+          </li>
+        </ul>
+      </div>
+      <p v-else class="empty-row">该时间段没有符合条件的数据</p>
+    </template>
+
+    <button
+      v-if="canOpenTransactions"
+      type="button"
+      class="details-link"
+      @click="openTransactions"
+    >
+      查看明细
+    </button>
   </div>
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, shallowRef } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import {
-  ArcElement,
   CategoryScale,
   Chart,
-  DoughnutController,
   Legend,
   LinearScale,
   LineController,
@@ -161,20 +164,20 @@ import {
   PointElement,
   Tooltip
 } from 'chart.js'
+import DoughnutChart from '@/components/DoughnutChart.vue'
+import { useDoughnutSelection } from '@/composables/useDoughnutSelection'
 import type {
   AnalysisQueryResult,
   AnalysisResultV2,
   AnalysisTransactionsResult
 } from '@/types'
-import { seriesColor, seriesColors } from '@/utils/chartTheme'
+import { chartCanvasOptions, seriesColor } from '@/utils/chartTheme'
 import { formatMoney, toNumber } from '@/utils/format'
 import { formatAnalysisValue } from '@/utils/analysisPayload'
 import { filtersFromAnalysisResult, type TransactionDeepLinkFilters } from '@/utils/transactionQuery'
 
 Chart.register(
-  ArcElement,
   CategoryScale,
-  DoughnutController,
   Legend,
   LinearScale,
   LineController,
@@ -193,6 +196,38 @@ const chart = shallowRef<Chart | null>(null)
 
 const v1 = computed(() => ('queryType' in props.card ? props.card : null))
 const v2 = computed(() => ('kind' in props.card ? props.card : null))
+const {
+  active: activeLegendIndex,
+  selected: selectedLegendIndex,
+  previewPointer,
+  previewRow,
+  previewFocus,
+  endFocus,
+  toggle: toggleSelection,
+  clear: clearSelection
+} = useDoughnutSelection()
+const breakdownSeries = computed(() => {
+  const legacy = v1.value
+  if (legacy?.queryType === 'GROUP_BY') {
+    return legacy.rows.map(row => {
+      const value = toNumber(row[1] as number | string)
+      return {
+        label: String(row[0] ?? '未知'),
+        value,
+        displayValue: formatAnalysisValue(value, legacy.metric === 'COUNT' ? 'COUNT' : 'CNY')
+      }
+    })
+  }
+  const named = v2.value
+  if (named?.kind === 'BREAKDOWN') {
+    return named.rows.map(row => ({
+      label: row.label || '未知',
+      value: toNumber(row.value),
+      displayValue: formatAnalysisValue(row.value, named.unit)
+    }))
+  }
+  return null
+})
 
 const v1AggregateText = computed(() => {
   const card = v1.value
@@ -237,6 +272,10 @@ const filterSummary = computed(() => {
 })
 
 const chartAriaLabel = computed(() => {
+  if (breakdownSeries.value) {
+    const groups = breakdownSeries.value.map(item => `${item.label} ${item.displayValue}`)
+    return `${props.card.title || '分类构成'}。${groups.join('；')}`
+  }
   const legacy = v1.value
   if (legacy?.queryType === 'TREND') {
     const points = legacy.rows.map(row => (
@@ -244,25 +283,12 @@ const chartAriaLabel = computed(() => {
     ))
     return `${legacy.title || '收支趋势'}。${points.join('；')}`
   }
-  if (legacy?.queryType === 'GROUP_BY') {
-    const groups = legacy.rows.map(row => (
-      `${String(row[0] ?? '未知')} ${formatMoney(toNumber(row[1] as number | string))}`
-    ))
-    return `${legacy.title || '分类构成'}。${groups.join('；')}`
-  }
-
   const named = v2.value
   if (named?.kind === 'TREND' || named?.kind === 'AVERAGE_BY_PERIOD') {
     const points = named.points.map(point => (
       `${point.period}：收入 ${formatAnalysisValue(point.income, named.unit)}，支出 ${formatAnalysisValue(point.expense, named.unit)}`
     ))
     return `${named.title || '收支趋势'}。${points.join('；')}`
-  }
-  if (named?.kind === 'BREAKDOWN') {
-    const groups = named.rows.map(row => (
-      `${row.label || '未知'} ${formatAnalysisValue(row.value, named.unit)}`
-    ))
-    return `${named.title || '分类构成'}。${groups.join('；')}`
   }
   return props.card.title || '分析结果'
 })
@@ -288,6 +314,7 @@ function openTransactions(): void {
 
 onMounted(renderChart)
 onBeforeUnmount(() => chart.value?.destroy())
+watch(() => props.card, clearSelection)
 
 function renderChart(): void {
   chart.value?.destroy()
@@ -318,34 +345,9 @@ function renderChart(): void {
         ]
       },
       options: {
-        responsive: true,
-        maintainAspectRatio: false,
+        ...chartCanvasOptions,
         plugins: { legend: { position: 'bottom' } },
         scales: { y: { beginAtZero: true } }
-      }
-    })
-    return
-  }
-
-  if (legacy?.queryType === 'GROUP_BY') {
-    if (!legacy.rows.length) return
-    chart.value = new Chart(chartCanvas.value, {
-      type: 'doughnut',
-      data: {
-        labels: legacy.rows.map(row => String(row[0] ?? '未知')),
-        datasets: [
-          {
-            data: legacy.rows.map(row => toNumber(row[1] as number | string)),
-            backgroundColor: seriesColors(legacy.rows.length),
-            borderColor: '#FFFDF8',
-            borderWidth: 2
-          }
-        ]
-      },
-      options: {
-        responsive: true,
-        maintainAspectRatio: false,
-        plugins: { legend: { display: false } }
       }
     })
     return
@@ -376,34 +378,9 @@ function renderChart(): void {
         ]
       },
       options: {
-        responsive: true,
-        maintainAspectRatio: false,
+        ...chartCanvasOptions,
         plugins: { legend: { position: 'bottom' } },
         scales: { y: { beginAtZero: true } }
-      }
-    })
-    return
-  }
-
-  if (named?.kind === 'BREAKDOWN') {
-    if (!named.rows.length) return
-    chart.value = new Chart(chartCanvas.value, {
-      type: 'doughnut',
-      data: {
-        labels: named.rows.map(row => row.label || '未知'),
-        datasets: [
-          {
-            data: named.rows.map(row => toNumber(row.value)),
-            backgroundColor: seriesColors(named.rows.length),
-            borderColor: '#FFFDF8',
-            borderWidth: 2
-          }
-        ]
-      },
-      options: {
-        responsive: true,
-        maintainAspectRatio: false,
-        plugins: { legend: { display: false } }
       }
     })
   }
@@ -511,16 +488,42 @@ function renderChart(): void {
   padding: 0;
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 2px;
 }
 
-.legend-list li { display: flex; align-items: center; gap: 8px; font-size: 13px; }
+.legend-button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 32px;
+  padding: 4px 6px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: inherit;
+  font-size: 13px;
+  text-align: left;
+  transition: background-color 140ms ease-out;
+}
+
+.legend-button.is-chart-active { background: var(--color-primary-soft); }
+
+.legend-button:focus-visible { outline: 2px solid var(--color-primary-text); outline-offset: 1px; }
+
+@media (pointer: coarse) {
+  .legend-button { min-height: 44px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .legend-button { transition: none; }
+}
 
 .legend-dot { width: 10px; height: 10px; border-radius: 50%; flex-shrink: 0; }
 
 .legend-label { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
-.legend-value { margin-left: auto; color: var(--color-muted); }
+.legend-value { flex-shrink: 0; margin-left: auto; color: var(--color-muted); }
 
 .empty-row { color: var(--color-muted); font-size: 13px; }
 

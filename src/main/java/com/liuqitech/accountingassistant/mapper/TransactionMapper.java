@@ -47,6 +47,8 @@ public class TransactionMapper {
         dto.setRecurringOccurrenceDate(transaction.getRecurringOccurrenceDate());
         dto.setCreatedAt(transaction.getCreatedAt());
         dto.setUpdatedAt(transaction.getUpdatedAt());
+        dto.setVersion(transaction.getVersion());
+        dto.setDeletedAt(transaction.getDeletedAt());
         dto.setTags(toTagDtos(transaction));
         return dto;
     }

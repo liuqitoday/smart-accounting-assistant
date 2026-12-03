@@ -76,13 +76,16 @@ class McpIntegrationTest {
         issued = issue(true);
     }
 
-    @Test void realSdkNegotiatesDiscoversAndCallsSixTools() {
+    @Test void realSdkNegotiatesDiscoversAndCallsNineTools() {
         var transport = HttpClientStreamableHttpTransport.builder("http://localhost:" + port)
                 .endpoint("/mcp").customizeRequest(b -> b.header("Authorization", "Bearer " + issued.token())).build();
         try (var client = McpClient.sync(transport).requestTimeout(Duration.ofSeconds(10)).build()) {
             var initialized = client.initialize();
             assertThat(initialized.serverInfo().name()).isEqualTo("accounting-assistant");
-            assertThat(client.listTools().tools()).hasSize(6);
+            var tools = client.listTools().tools();
+            assertThat(tools).hasSize(9);
+            assertThat(tools.stream().filter(tool -> tool.name().equals("accounting_create_transaction"))
+                    .findFirst().orElseThrow().annotations().readOnlyHint()).isFalse();
             var result = client.callTool(new McpSchema.CallToolRequest("accounting_get_context", Map.of()));
             assertThat(result.isError()).isFalse();
             assertThat(mapper.valueToTree(result.structuredContent()).path("data").path("ledgers")).hasSize(1);
@@ -216,6 +219,65 @@ class McpIntegrationTest {
         assertError(call(issued.token(), "accounting_get_transaction", Map.of("ledgerId", ledgerId, "transactionId", id)), "NOT_FOUND");
         var another = connections.create(username, new McpConnectionService.CreateRequest("other", List.of(otherLedger), null, false, 30));
         assertError(call(another.token(), "accounting_get_transaction", Map.of("ledgerId", otherLedger, "transactionId", id)), "NOT_FOUND");
+    }
+
+    @Test void agentsCanUpdateSoftDeleteAndRestoreTransactionsWithVersionedReceipts() throws Exception {
+        var created = call(issued.token(), "accounting_create_transaction", transaction());
+        long id = created.path("data").path("transactionId").asLong();
+        Map<String, Object> detailArgs = Map.of("ledgerId", ledgerId, "transactionId", id);
+        long initialVersion = call(issued.token(), "accounting_get_transaction", detailArgs)
+                .path("data").path("transaction").path("version").asLong();
+
+        var updateArgs = Map.<String, Object>of("ledgerId", ledgerId, "transactionId", id,
+                "expectedVersion", initialVersion, "clientRequestId", UUID.randomUUID().toString(),
+                "changes", Map.of("amount", "48.50", "description", "晚餐", "note", "演示修改"));
+        var updated = call(issued.token(), "accounting_update_transaction", updateArgs);
+        assertThat(updated.path("ok").asBoolean()).isTrue();
+        long updatedVersion = updated.path("data").path("version").asLong();
+        assertThat(updated.path("data").path("transaction").path("amount").asText()).isEqualTo("48.50");
+        assertThat(updated.path("data").path("transaction").path("description").asText()).isEqualTo("晚餐");
+        assertThat(call(issued.token(), "accounting_update_transaction", updateArgs)
+                .path("data").path("version").asLong()).isEqualTo(updatedVersion);
+
+        var conflictArgs = Map.<String, Object>of("ledgerId", ledgerId, "transactionId", id,
+                "expectedVersion", initialVersion, "clientRequestId", UUID.randomUUID().toString(),
+                "changes", Map.of("amount", "49.00"));
+        assertError(call(issued.token(), "accounting_update_transaction", conflictArgs), "VERSION_CONFLICT");
+
+        var deleteArgs = Map.<String, Object>of("ledgerId", ledgerId, "transactionId", id,
+                "expectedVersion", updatedVersion, "clientRequestId", UUID.randomUUID().toString());
+        var deleted = call(issued.token(), "accounting_delete_transaction", deleteArgs);
+        assertThat(deleted.path("ok").asBoolean()).isTrue();
+        long deletedVersion = deleted.path("data").path("version").asLong();
+        assertThat(deleted.path("data").path("deletedAt").isNull()).isFalse();
+        assertError(call(issued.token(), "accounting_get_transaction", detailArgs), "NOT_FOUND");
+        assertThat(call(issued.token(), "accounting_get_transaction", Map.of("ledgerId", ledgerId,
+                "transactionId", id, "includeDeleted", true)).path("data").path("transaction").path("deletedAt").isNull()).isFalse();
+        var listArgs = range();
+        listArgs.put("status", "deleted");
+        assertThat(call(issued.token(), "accounting_list_transactions", listArgs)
+                .path("data").path("items").get(0).path("id").asLong()).isEqualTo(id);
+        assertThat(call(issued.token(), "accounting_list_transactions", range())
+                .path("data").path("totalElements").asInt()).isZero();
+        assertThat(call(issued.token(), "accounting_delete_transaction", deleteArgs)
+                .path("data").path("version").asLong()).isEqualTo(deletedVersion);
+
+        var restoreArgs = Map.<String, Object>of("ledgerId", ledgerId, "transactionId", id,
+                "expectedVersion", deletedVersion, "clientRequestId", UUID.randomUUID().toString());
+        var restored = call(issued.token(), "accounting_restore_transaction", restoreArgs);
+        assertThat(restored.path("ok").asBoolean()).isTrue();
+        long restoredVersion = restored.path("data").path("version").asLong();
+        assertThat(restored.path("data").path("deletedAt").isNull()).isTrue();
+        assertThat(call(issued.token(), "accounting_restore_transaction", restoreArgs)
+                .path("data").path("version").asLong()).isEqualTo(restoredVersion);
+        assertThat(call(issued.token(), "accounting_list_transactions", range())
+                .path("data").path("items").get(0).path("id").asLong()).isEqualTo(id);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM mcp_call_logs WHERE connection_id=? AND transaction_id=? AND outcome='UPDATED'",
+                Integer.class, issued.connection().id(), id)).isEqualTo(1);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM mcp_call_logs WHERE connection_id=? AND transaction_id=? AND outcome='DELETED'",
+                Integer.class, issued.connection().id(), id)).isEqualTo(1);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM mcp_call_logs WHERE connection_id=? AND transaction_id=? AND outcome='RESTORED'",
+                Integer.class, issued.connection().id(), id)).isEqualTo(1);
     }
 
     @Test void revokedExpiredTokensAndHostOriginAndSizeAreEnforced() throws Exception {

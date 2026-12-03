@@ -1,6 +1,6 @@
 import { computed, reactive } from 'vue'
 import { ledgerApi } from '@/api'
-import { getActiveLedgerId, setActiveLedgerId } from '@/api/http'
+import { activeLedgerId, setActiveLedgerId } from '@/utils/localState'
 import type { Ledger } from '@/types'
 import { userScope } from '@/utils/localState'
 
@@ -35,7 +35,7 @@ export function useLedgerStore() {
         return null
       }
 
-      const storedId = getActiveLedgerId()
+      const storedId = activeLedgerId()
       const stored = ledgers.find(ledger => String(ledger.id) === storedId)
       const fallback = ledgers.find(ledger => ledger.default) || ledgers[0]
       const active = stored || fallback

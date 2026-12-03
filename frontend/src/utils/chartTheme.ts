@@ -1,9 +1,13 @@
 import type { ChartType, TooltipItem } from 'chart.js'
+import { cssVar } from '@/utils/css'
+import { formatPlainMoney } from '@/utils/format'
 
 /**
  * 图表主题：暖橘手账 8 色序列 + 通用 tooltip / options 工厂。
  * 各图表组件从这里取色，替代散落的字面量色板。
  */
+// 图表序列取色：按数据顺序自动分配，条目超过 8 项时循环回绕。
+// 与用户可选配色（utils/format.ts 的 colorChoices）是两个不同语义，不要合并。
 export const chartPalette: readonly string[] = [
   '#EB5E28',
   '#F2A33C',
@@ -38,11 +42,7 @@ export function currencyTooltip<TType extends ChartType = ChartType>(): {
     callbacks: {
       label(item: TooltipItem<TType>): string {
         const name = datasetLabel(item.dataset) || item.label || ''
-        const amount = tooltipValue(item).toLocaleString('zh-CN', {
-          minimumFractionDigits: 2,
-          maximumFractionDigits: 2
-        })
-        return `${name ? `${name}: ` : ''}¥${amount}`
+        return `${name ? `${name}: ` : ''}¥${formatPlainMoney(tooltipValue(item))}`
       }
     }
   }
@@ -56,17 +56,17 @@ export function chartTextColor(): string {
   return cssVar('--color-text', '#33291d')
 }
 
-export function chartMutedColor(): string {
-  return cssVar('--color-muted', '#786a51')
-}
+export const chartCanvasOptions = {
+  responsive: true,
+  maintainAspectRatio: false,
+  animation: false
+} as const
 
 /**
  * 通用 options 基座：响应式、底部图例、设计系统字体与文字色（读 CSS 变量）。
  * 用法：{ ...baseChartOptions(), scales: {...} }；需覆写 legend 时整体替换 plugins。
  */
-export function baseChartOptions(): {
-  responsive: true
-  maintainAspectRatio: false
+export function baseChartOptions(): typeof chartCanvasOptions & {
   color: string
   plugins: {
     legend: {
@@ -78,8 +78,7 @@ export function baseChartOptions(): {
   const family = chartFontFamily()
   const color = chartTextColor()
   return {
-    responsive: true,
-    maintainAspectRatio: false,
+    ...chartCanvasOptions,
     color,
     plugins: {
       legend: {
@@ -108,9 +107,4 @@ function datasetLabel(dataset: unknown): string {
     if (typeof label === 'string') return label
   }
   return ''
-}
-
-function cssVar(name: string, fallback: string): string {
-  const value = getComputedStyle(document.documentElement).getPropertyValue(name).trim()
-  return value || fallback
 }

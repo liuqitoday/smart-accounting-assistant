@@ -3,7 +3,7 @@ import type { Ledger } from '@/types'
 const api = vi.hoisted(() => ({ list: vi.fn(), setDefault: vi.fn() }))
 vi.mock('@/api', () => ({ ledgerApi: api }))
 import { useLedgerStore } from './ledger'
-import { getActiveLedgerId } from '@/api/http'
+import { activeLedgerId } from '@/utils/localState'
 import { rememberSession } from '@/utils/localState'
 
 function deferred<T>() {
@@ -42,7 +42,7 @@ describe('账本加载的用户和生命周期隔离', () => {
     current.resolve([ledger(2, 'Bob账本')])
     await Promise.all([second, joined])
     expect(store.state.activeLedger?.name).toBe('Bob账本')
-    expect(getActiveLedgerId()).toBe('2')
+    expect(activeLedgerId()).toBe('2')
     expect(store.state.loading).toBe(false)
   })
 
@@ -81,6 +81,6 @@ describe('账本加载的用户和生命周期隔离', () => {
     await store.load()
     store.switchTo(999)
     expect(store.state.activeLedger?.id).toBe(1)
-    expect(getActiveLedgerId()).toBe('1')
+    expect(activeLedgerId()).toBe('1')
   })
 })

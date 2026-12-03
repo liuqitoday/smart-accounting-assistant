@@ -1,12 +1,12 @@
 import type { ApiResponse } from '@/types'
 import { readonly, ref } from 'vue'
-import { cachedQuery, clearQueryCache, invalidateQueries, queryKey } from '@/api/queryCache'
-import { advanceSessionEpoch, currentSessionEpoch, clearUserLocalData, userScope } from '@/utils/localState'
+import { cachedQuery, clearQueryCache, flushQueries, invalidateQueries, queryKey } from '@/api/queryCache'
+import { cachePolicy, mutationEffect, requestTimeoutMs } from '@/api/policy'
+import { activeLedgerId, advanceSessionEpoch, clearUserLocalData, currentSessionEpoch, setActiveLedgerId, userScope } from '@/utils/localState'
 import { setConnectionAvailable } from '@/composables/useConnectivity'
 
 export { invalidateQueries } from '@/api/queryCache'
 
-const LEDGER_KEY = 'activeLedgerId'
 const CSRF_COOKIE = 'XSRF-TOKEN'
 const CSRF_HEADER = 'X-XSRF-TOKEN'
 
@@ -30,23 +30,11 @@ export function setUnauthorizedHandler(handler: () => void): void {
   unauthorizedHandler = handler
 }
 
-export function getActiveLedgerId(): string {
-  return localStorage.getItem(LEDGER_KEY) || ''
-}
-
-export function setActiveLedgerId(id: number | string | null | undefined): void {
-  if (id === null || id === undefined || id === '') {
-    localStorage.removeItem(LEDGER_KEY)
-    return
-  }
-  localStorage.setItem(LEDGER_KEY, String(id))
-}
-
 export function clearSession(): void {
   advanceSessionEpoch()
   clearQueryCache()
   clearUserLocalData()
-  localStorage.removeItem(LEDGER_KEY)
+  setActiveLedgerId(null)
 }
 
 export function queryString(params: Record<string, unknown>): string {
@@ -84,7 +72,7 @@ export async function ensureCsrfCookie(): Promise<void> {
 
 export function authHeaders(extra?: HeadersInit, method = 'GET'): Headers {
   const headers = new Headers(extra)
-  const ledgerId = getActiveLedgerId()
+  const ledgerId = activeLedgerId()
   if (ledgerId && !headers.has('X-Ledger-Id')) {
     headers.set('X-Ledger-Id', ledgerId)
   }
@@ -102,9 +90,9 @@ export async function get<T>(path: string, params?: Record<string, unknown>, opt
   const url = `${path}${params ? queryString(params) : ''}`
   const headers = authHeaders()
   const load = () => executeRequest<T>(url, { headers, signal: options.signal })
-  if (options.signal || path.includes('/auth/') || path.includes('/members') || path.startsWith('/api/mcp/')) return load()
-  const ttl = path === '/api/categories' || path === '/api/transactions/capabilities' ? 5 * 60000 : 30000
-  return cachedQuery(queryKey(url, headers.get('X-Ledger-Id') || ''), load, { ttl, force: options.force })
+  const policy = cachePolicy(path)
+  if (options.signal || !policy.cacheable) return load()
+  return cachedQuery(queryKey(url, headers.get('X-Ledger-Id') || ''), load, { ttl: policy.ttl, force: options.force })
 }
 
 export async function getOptional<T>(path: string, params?: Record<string, unknown>): Promise<T | null> {
@@ -198,7 +186,7 @@ async function runRequest<T>(
     ...init,
     credentials: 'same-origin',
     headers,
-  }, /\/parse-|\/analysis\/chat/.test(path) ? 70000 : 20000)
+  }, requestTimeoutMs(path))
 
   const payload = (await response.json().catch(() => null)) as ApiResponse<T> | null
 
@@ -217,14 +205,21 @@ async function runRequest<T>(
   if (!payload) throw new ApiError('服务端返回为空', response.status)
   if (!payload.success) throw new ApiError(payload.message || '操作失败', response.status, payload)
 
-  if (isMutating(method) && !/\/auth\/|\/parse-|\/analysis\/chat/.test(path) && owner === userScope() && epoch === currentSessionEpoch()) {
-    const prefixes = path.startsWith('/api/transactions') || path.startsWith('/api/transfers') || path.startsWith('/api/recurring-bills')
-      ? ['/api/transactions', '/api/statistics', '/api/accounts', '/api/analysis', '/api/recurring-bills']
-      : path.startsWith('/api/accounts') ? ['/api/accounts', '/api/statistics']
-        : path.startsWith('/api/tags') ? ['/api/tags', '/api/transactions', '/api/recurring-bills']
-          : []
-    invalidateQueries(prefixes, headers.get('X-Ledger-Id') || undefined)
-    window.dispatchEvent(new Event('app:data-changed'))
+  if (method === 'POST' && path === '/api/analysis/chat' && owner === userScope() && epoch === currentSessionEpoch()) {
+    // Chat appends its returned messages locally, but persisted history must be
+    // fresh after a reload (including a saved FAILED assistant response).
+    // Avoid a data-changed event while the view applies the same response.
+    invalidateQueries(['/api/analysis/messages'], headers.get('X-Ledger-Id') || undefined)
+  }
+
+  if (isMutating(method) && owner === userScope() && epoch === currentSessionEpoch()) {
+    const effect = mutationEffect(path)
+    if (!effect.skip) {
+      const ledgerId = headers.get('X-Ledger-Id') || undefined
+      if (effect.flush) flushQueries(ledgerId)
+      else invalidateQueries(effect.prefixes, ledgerId)
+      window.dispatchEvent(new Event('app:data-changed'))
+    }
   }
 
   return payload.data

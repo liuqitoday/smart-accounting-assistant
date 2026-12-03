@@ -1,8 +1,8 @@
 import { computed, ref } from 'vue'
 import { transactionsApi } from '@/api'
-import { ApiError, getActiveLedgerId } from '@/api/http'
+import { ApiError } from '@/api/http'
 import { useAuthStore } from '@/stores/auth'
-import { readLocal, storedSession, userScope, writeLocal } from '@/utils/localState'
+import { activeLedgerId, readLocal, storedSession, userScope, writeLocal } from '@/utils/localState'
 import type { SaveTransactionRequest, TransactionParseResponse } from '@/types'
 
 interface PendingTransaction {
@@ -49,7 +49,7 @@ function networkFailure(error: unknown): boolean {
 }
 
 /** Durable before sending: a lost response or browser exit can safely replay. */
-export async function saveOrQueueTransaction(payload: SaveTransactionRequest, ledgerId = Number(getActiveLedgerId())):
+export async function saveOrQueueTransaction(payload: SaveTransactionRequest, ledgerId = Number(activeLedgerId())):
 Promise<{ queued: boolean; transaction?: TransactionParseResponse }> {
   load()
   if (!storedSession() || !ledgerId) throw new Error('请先选择账本')

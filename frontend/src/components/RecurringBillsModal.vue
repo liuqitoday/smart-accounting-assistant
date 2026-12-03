@@ -136,7 +136,7 @@
               <span class="pane-kicker">{{ editingId ? '编辑' : '新建' }}</span>
               <h3>{{ editingId ? '调整规则内容' : '创建周期规则' }}</h3>
             </div>
-            <span class="form-mode">{{ form.type === 'INCOME' ? '收入' : form.type === 'TRANSFER' ? '转账' : '支出' }}</span>
+            <span class="form-mode">{{ transactionTypeLabel(form.type) }}</span>
           </div>
 
           <div class="form-grid compact-form-grid">
@@ -254,8 +254,16 @@ import UiModal from '@/components/UiModal.vue'
 import { useConfirm } from '@/composables/useConfirm'
 import { useMessage } from '@/composables/useMessage'
 import { flattenCategories } from '@/utils/category'
-import { defaultAccountIcon, formatDate, formatMoney, today, toNumber } from '@/utils/format'
-import type { AccountOption, Category, GenerateRecurringBillsResult, RecurringBill, SaveRecurringBillRequest, Tag } from '@/types'
+import { defaultAccountIcon, formatDate, formatMoney, today, transactionTypeLabel } from '@/utils/format'
+import type { AccountOption, Category, GenerateRecurringBillsResult, RecurringBill, Tag } from '@/types'
+import {
+  buildRecurringBillPayload,
+  dueRecurringBillCount,
+  recurringBillStatus,
+  recurringBillStatusLabel,
+  validateRecurringBillForm,
+  type RecurringBillFormState
+} from '@/utils/recurringBill'
 
 const props = defineProps<{
   modelValue: boolean
@@ -304,10 +312,7 @@ const activeAccounts = computed(() => accounts.value.filter(account => account.a
 const flatAllCategories = computed(() => flattenCategories(allCategories.value))
 const flatFormCategories = computed(() => flattenCategories(formCategories.value))
 const activeRuleCount = computed(() => rules.value.filter(rule => rule.enabled).length)
-const dueRuleCount = computed(() => {
-  const current = today()
-  return rules.value.filter(rule => rule.enabled && rule.nextRunDate <= current).length
-})
+const dueRuleCount = computed(() => dueRecurringBillCount(rules.value, today()))
 
 watch(
   () => props.modelValue,
@@ -360,31 +365,15 @@ async function onTypeChange(): Promise<void> {
 
 async function submit(): Promise<void> {
   if (!props.canEdit) return
-  if (!form.name || !form.description || toNumber(form.amount) <= 0) {
-    show('error', '请填写名称、金额和描述。')
-    return
-  }
-  if (form.type === 'TRANSFER') {
-    if (form.accountId === '' || form.counterAccountId === '') {
-      show('error', '转账需选择转出和转入账户。')
-      return
-    }
-    if (Number(form.accountId) === Number(form.counterAccountId)) {
-      show('error', '转出和转入账户不能相同。')
-      return
-    }
-  } else if (!form.categoryId) {
-    show('error', '请填写分类。')
-    return
-  }
-  if (form.dayOfMonth < 1 || form.dayOfMonth > 31) {
-    show('error', '每月生成日必须在 1-31 之间。')
+  const invalid = validateRecurringBillForm(form as RecurringBillFormState)
+  if (invalid) {
+    show('error', invalid)
     return
   }
 
   saving.value = true
   try {
-    const payload = buildPayload()
+    const payload = buildRecurringBillPayload(form as RecurringBillFormState, selectedTagIds.value)
     if (editingId.value) {
       await recurringBillsApi.update(editingId.value, payload)
       showSuccess('周期账单已更新。')
@@ -398,28 +387,6 @@ async function submit(): Promise<void> {
     showError(error)
   } finally {
     saving.value = false
-  }
-}
-
-function buildPayload(): SaveRecurringBillRequest {
-  const isTransfer = form.type === 'TRANSFER'
-  return {
-    name: form.name,
-    enabled: form.enabled,
-    amount: form.amount,
-    type: form.type,
-    description: form.description,
-    categoryId: isTransfer ? null : Number(form.categoryId),
-    accountId: form.accountId === '' ? null : Number(form.accountId),
-    counterAccountId: isTransfer && form.counterAccountId !== '' ? Number(form.counterAccountId) : null,
-    parsedMerchant: form.parsedMerchant || null,
-    relatedUser: form.relatedUser || null,
-    note: form.note || null,
-    frequency: 'MONTHLY',
-    dayOfMonth: Number(form.dayOfMonth),
-    startDate: form.startDate,
-    endDate: form.endDate || null,
-    tagIds: selectedTagIds.value
   }
 }
 
@@ -575,17 +542,15 @@ function accountLabel(accountId?: number | null): string {
 }
 
 function isEnded(rule: RecurringBill): boolean {
-  return Boolean(rule.endDate && rule.endDate < today())
+  return recurringBillStatus(rule, today()) === 'ended'
 }
 
 function ruleStatusLabel(rule: RecurringBill): string {
-  if (isEnded(rule)) return '已结束'
-  return rule.enabled ? '启用' : '停用'
+  return recurringBillStatusLabel(recurringBillStatus(rule, today()))
 }
 
 function ruleStatusClass(rule: RecurringBill): string {
-  if (isEnded(rule)) return 'ended'
-  return rule.enabled ? 'on' : 'off'
+  return recurringBillStatus(rule, today())
 }
 </script>
 
