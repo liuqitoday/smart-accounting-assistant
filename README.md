@@ -57,6 +57,10 @@
 | <img src="docs/images/transactions.png" alt="账单明细"> | <img src="docs/images/statistics.png" alt="统计分析"> |
 | **账户管理** | **账本管理** |
 | <img src="docs/images/accounts.png" alt="账户管理"> | <img src="docs/images/ledgers.png" alt="账本管理"> |
+| **MCP 连接** | **AI 分析** |
+| <img src="docs/images/mcp-connections.png" alt="MCP 连接"> | <img src="docs/images/analysis.png" alt="AI 分析"> |
+| **标签管理** | |
+| <img src="docs/images/tags.png" alt="标签管理"> | |
 
 ### 移动端
 
