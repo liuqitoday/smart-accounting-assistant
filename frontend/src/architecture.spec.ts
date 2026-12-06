@@ -1,5 +1,6 @@
 import { readdirSync, readFileSync, statSync } from 'node:fs'
 import { join } from 'node:path'
+import * as ts from 'typescript'
 import { describe, expect, it } from 'vitest'
 
 /**
@@ -17,6 +18,28 @@ function sourceFiles(dir = SRC): string[] {
     else if (/\.(ts|vue)$/.test(entry) && !entry.endsWith('.spec.ts')) files.push(full)
   }
   return files
+}
+
+function scriptBlocks(file: string): string[] {
+  const contents = readFileSync(file, 'utf8')
+  if (file.endsWith('.ts')) return [contents]
+  return [...contents.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/gi)].map(match => match[1])
+}
+
+function explicitAnyLocations(file: string): string[] {
+  const locations: string[] = []
+  for (const [index, script] of scriptBlocks(file).entries()) {
+    const source = ts.createSourceFile(file, script, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX)
+    const visit = (node: ts.Node): void => {
+      if (node.kind === ts.SyntaxKind.AnyKeyword) {
+        const position = source.getLineAndCharacterOfPosition(node.getStart(source))
+        locations.push(`${file}#script${index + 1}:${position.line + 1}`)
+      }
+      ts.forEachChild(node, visit)
+    }
+    visit(source)
+  }
+  return locations
 }
 
 const ALLOWED: Record<string, string[]> = {
@@ -59,6 +82,23 @@ describe('前端架构守卫', () => {
       .filter(file => file.endsWith('.vue'))
       .filter(file => /=== 'INCOME' \? '\+'/.test(readFileSync(file, 'utf8')))
       .map(file => file.replace(SRC, ''))
+    expect(offenders).toEqual([])
+  })
+
+  it('所有脚本都使用 TypeScript Composition API', () => {
+    const offenders = files
+      .filter(file => file.endsWith('.vue'))
+      .flatMap(file => {
+        const contents = readFileSync(file, 'utf8')
+        return [...contents.matchAll(/<script\b([^>]*)>/gi)]
+          .filter(match => !/\bsetup\b/.test(match[1]) || !/\blang=["']ts["']/.test(match[1]))
+          .map(() => file.replace(SRC, ''))
+      })
+    expect(offenders).toEqual([])
+  })
+
+  it('源码不使用显式 any，避免类型约束退化', () => {
+    const offenders = files.flatMap(explicitAnyLocations)
     expect(offenders).toEqual([])
   })
 })

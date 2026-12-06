@@ -107,24 +107,16 @@ npm run build
 
 ### TypeScript/Vue
 
-- 使用 Composition API (`<script setup>`)
-- 类型优先（避免使用 `any`）
-- 组件使用 PascalCase 命名
-- 遵循 Vue 3 风格指南
+- `npm run build` 与 `npm run lint:architecture` 执行类型和架构检查，
+  覆盖共享格式化、状态存储、`<script setup lang="ts">` 和显式 `any`。
+- 组件命名和 Vue 风格暂由代码评审保持。
 
 ## 测试要求
 
 - 新功能必须包含单元测试
 - Bug 修复需要添加回归测试
-- 确保所有测试通过后再提交 PR
 
-```bash
-# 后端测试
-./mvnw test -Dmaven.test.skip=false
-
-# 前端测试
-cd frontend && npm run test:unit
-```
+CI 会运行全部检查；本地命令见上方“开发环境搭建”。
 
 ## Pull Request 检查清单
 
@@ -148,12 +140,5 @@ cd frontend && npm run test:unit
 ## 许可协议
 
 贡献的代码将采用与本项目相同的 [MIT License](../LICENSE)。
-
-## 联系方式
-
-如有任何问题，欢迎通过以下方式联系：
-
-- GitHub Issues
-- GitHub Discussions
 
 感谢你的贡献！

@@ -1,0 +1,55 @@
+{
+  "scope": "git-tracked Markdown, skill, and editor-rule files",
+  "agentInstructionFiles": [],
+  "documentationFiles": [
+    {
+      "file": "README.md",
+      "bytes": 21925,
+      "kind": "product/contributor documentation",
+      "lines": 506
+    },
+    {
+      "file": "docs/API.md",
+      "bytes": 14173,
+      "kind": "product/contributor documentation",
+      "lines": 256
+    },
+    {
+      "file": "docs/CONTRIBUTING.md",
+      "bytes": 2815,
+      "kind": "product/contributor documentation",
+      "lines": 145
+    },
+    {
+      "file": "docs/DEPLOYMENT.md",
+      "bytes": 16443,
+      "kind": "product/contributor documentation",
+      "lines": 620
+    },
+    {
+      "file": "docs/FILTER_AND_EXPORT_GUIDE.md",
+      "bytes": 4526,
+      "kind": "product/contributor documentation",
+      "lines": 130
+    },
+    {
+      "file": "docs/MCP.md",
+      "bytes": 10850,
+      "kind": "product/contributor documentation",
+      "lines": 169
+    },
+    {
+      "file": "docs/MCP_DESIGN.md",
+      "bytes": 24081,
+      "kind": "product/contributor documentation",
+      "lines": 226
+    },
+    {
+      "file": "docs/TAG_AND_IMPORT_GUIDE.md",
+      "bytes": 4416,
+      "kind": "product/contributor documentation",
+      "lines": 141
+    }
+  ],
+  "totalBytes": 99229
+}
