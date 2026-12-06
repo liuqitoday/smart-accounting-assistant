@@ -33,6 +33,12 @@ jobs:
       - name: Frontend unit tests
         run: cd frontend && npm ci && npm run test:unit -- --run
 
+      - name: Agent-facing text inventory and architecture checks
+        run: |
+          node scripts/audit-agent-text.mjs /tmp/agent-text-inventory.json
+          cmp /tmp/agent-text-inventory.json docs/audit/agent-text-inventory.json
+          cd frontend && npm run lint:architecture
+
       # 前端类型检查 + 完整构建（vue-tsc 严格模式在 build 内执行）
       - name: Full build (backend + frontend)
         run: mvn clean install
