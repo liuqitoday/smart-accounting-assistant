@@ -27,6 +27,7 @@ export interface McpCall {
 }
 
 export const mcpApi = {
+  status: () => get<{ enabled: boolean }>('/api/mcp/status'),
   list: () => get<McpConnection[]>('/api/mcp/connections', undefined, { force: true }),
   create: (body: { name: string; ledgerIds: number[]; defaultLedgerId: number | null; writable: boolean; expiresInDays: number }) =>
     post<McpIssued>('/api/mcp/connections', body),

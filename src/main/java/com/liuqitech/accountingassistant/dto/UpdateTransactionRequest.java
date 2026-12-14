@@ -38,6 +38,8 @@ public class UpdateTransactionRequest {
     /** Null/omitted preserves tags; an empty list explicitly clears them. */
     @Size(max = 100, message = "标签数量不能超过 100")
     private List<@NotNull @Positive Long> tagIds;
+    /** 编辑前看到的版本号；省略则不做并发冲突校验。 */
+    private Long expectedVersion;
 
     public UpdateTransactionRequest() {}
 
@@ -116,4 +118,8 @@ public class UpdateTransactionRequest {
     public List<Long> getTagIds() { return tagIds; }
 
     public void setTagIds(List<Long> tagIds) { this.tagIds = tagIds; }
+
+    public Long getExpectedVersion() { return expectedVersion; }
+
+    public void setExpectedVersion(Long expectedVersion) { this.expectedVersion = expectedVersion; }
 }

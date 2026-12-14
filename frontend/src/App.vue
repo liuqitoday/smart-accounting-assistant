@@ -6,7 +6,7 @@
   </main>
   <RouterView v-else v-slot="{ Component, route }">
     <component :is="Component" v-if="route.meta.public" />
-    <AppShell v-else :key="ledgerKey">
+    <AppShell v-else-if="auth.isAuthenticated.value" :key="ledgerKey">
       <ConnectionStatus />
       <KeepAlive :max="8">
         <component :is="Component" :key="route.name" />

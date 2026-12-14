@@ -75,6 +75,7 @@ describe('周期账单表单规则', () => {
     expect(recurringBillStatus({ enabled: true, endDate: null }, '2026-11-30')).toBe('on')
     expect(recurringBillStatus({ enabled: false, endDate: null }, '2026-11-30')).toBe('off')
     expect(recurringBillStatus({ enabled: true, endDate: '2026-11-29' }, '2026-11-30')).toBe('ended')
+    expect(recurringBillStatus({ enabled: true, endDate: '2026-11-29', nextRunDate: '2026-11-29' }, '2026-11-30')).toBe('on')
     expect(recurringBillStatus({ enabled: false, endDate: '2026-12-31' }, '2026-11-30')).toBe('off')
     expect(recurringBillStatusLabel('ended')).toBe('已结束')
   })

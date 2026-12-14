@@ -8,6 +8,8 @@ import java.util.List;
 public class UpdateTagsRequest {
 
     private List<Long> tagIds;
+    /** 编辑前看到的版本号；省略则不做并发冲突校验。 */
+    private Long expectedVersion;
 
     public UpdateTagsRequest() {}
 
@@ -21,5 +23,13 @@ public class UpdateTagsRequest {
 
     public void setTagIds(List<Long> tagIds) {
         this.tagIds = tagIds;
+    }
+
+    public Long getExpectedVersion() {
+        return expectedVersion;
+    }
+
+    public void setExpectedVersion(Long expectedVersion) {
+        this.expectedVersion = expectedVersion;
     }
 }

@@ -24,6 +24,9 @@ public class CreateTransferRequest {
     /** 备注（可选） */
     private String note;
 
+    /** 幂等请求标识（UUID）；同一标识重试返回首次结果，不会重复转账。 */
+    private String clientRequestId;
+
     public Long getFromAccountId() {
         return fromAccountId;
     }
@@ -62,5 +65,13 @@ public class CreateTransferRequest {
 
     public void setNote(String note) {
         this.note = note;
+    }
+
+    public String getClientRequestId() {
+        return clientRequestId;
+    }
+
+    public void setClientRequestId(String clientRequestId) {
+        this.clientRequestId = clientRequestId;
     }
 }

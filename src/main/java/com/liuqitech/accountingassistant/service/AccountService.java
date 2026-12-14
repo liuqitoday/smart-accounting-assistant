@@ -21,10 +21,12 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
+import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import com.liuqitech.accountingassistant.util.AppClock;
 import com.liuqitech.accountingassistant.util.NumberUtils;
 
 /**
@@ -71,7 +73,10 @@ public class AccountService {
         // 一次取各账户收支净额与笔数，避免逐账户 N+1
         // 说明：TRANSFER 行按 account_id（转出方）分组，signedAmount 对其取负 = 转出；
         //      转入方（counter_account_id）的入账单独由 sumTransferInByAccount 累加。
+        // projected 含全部交易；current 只计入交易日不晚于今天的交易（待发生交易仅影响预计余额）。
+        LocalDate today = AppClock.today();
         Map<Long, BigDecimal> netByAccount = new HashMap<>();
+        Map<Long, BigDecimal> currentNetByAccount = new HashMap<>();
         Map<Long, Long> countByAccount = new HashMap<>();
         for (Object[] row : transactionRepository.sumAmountByAccountAndType(ledgerId)) {
             Long accountId = ((Number) row[0]).longValue();
@@ -81,6 +86,12 @@ public class AccountService {
             netByAccount.merge(accountId, signed, BigDecimal::add);
             countByAccount.merge(accountId, count, Long::sum);
         }
+        for (Object[] row : transactionRepository.sumAmountByAccountAndTypeOnOrBefore(ledgerId, today)) {
+            Long accountId = ((Number) row[0]).longValue();
+            TransactionType type = (TransactionType) row[1];
+            currentNetByAccount.merge(accountId,
+                    signedAmount(type, NumberUtils.toBigDecimal(row[2])), BigDecimal::add);
+        }
         // 转入方：转账金额计入转入账户余额（为正）
         for (Object[] row : transactionRepository.sumTransferInByAccount(ledgerId)) {
             Long accountId = ((Number) row[0]).longValue();
@@ -89,6 +100,10 @@ public class AccountService {
             netByAccount.merge(accountId, in, BigDecimal::add);
             countByAccount.merge(accountId, count, Long::sum);
         }
+        for (Object[] row : transactionRepository.sumTransferInByAccountOnOrBefore(ledgerId, today)) {
+            Long accountId = ((Number) row[0]).longValue();
+            currentNetByAccount.merge(accountId, NumberUtils.toBigDecimal(row[1]), BigDecimal::add);
+        }
 
         Long defaultAccountId = ledgerMemberRepository.findByLedgerIdAndUsername(ledgerId, username)
                 .map(LedgerMember::getDefaultAccountId)
@@ -96,9 +111,11 @@ public class AccountService {
 
         List<AccountDto> result = new ArrayList<>();
         for (Account account : accounts) {
-            BigDecimal net = netByAccount.getOrDefault(account.getId(), BigDecimal.ZERO);
+            BigDecimal projected = netByAccount.getOrDefault(account.getId(), BigDecimal.ZERO);
+            BigDecimal current = currentNetByAccount.getOrDefault(account.getId(), BigDecimal.ZERO);
             long count = countByAccount.getOrDefault(account.getId(), 0L);
-            result.add(convertToDto(account, account.getInitialBalance().add(net), count,
+            result.add(convertToDto(account, account.getInitialBalance().add(current),
+                    account.getInitialBalance().add(projected), count,
                     account.getId().equals(defaultAccountId)));
         }
         return result;
@@ -120,7 +137,7 @@ public class AccountService {
      */
     @Transactional(readOnly = true)
     public List<AnalysisNamedOption> getLedgerAccountOptions(Long ledgerId) {
-        return accountRepository.findAnalysisOptionsByLedgerId(ledgerId, PageRequest.of(0, 30));
+        return accountRepository.findAnalysisOptionsByLedgerId(ledgerId, "", PageRequest.of(0, 30));
     }
 
     /**
@@ -151,8 +168,8 @@ public class AccountService {
 
         Account saved = accountRepository.save(account);
         logger.info("账本 {} 创建账户成功: {}", ledgerId, saved.getName());
-        // 新账户暂无交易，当前余额 = 期初余额；且不可能是任何人的默认账户
-        return convertToDto(saved, saved.getInitialBalance(), 0L, false);
+        // 新账户暂无交易，当前/预计余额 = 期初余额；且不可能是任何人的默认账户
+        return convertToDto(saved, saved.getInitialBalance(), saved.getInitialBalance(), 0L, false);
     }
 
     /**
@@ -291,21 +308,32 @@ public class AccountService {
         return map;
     }
 
-    /** 单账户重新计算当前余额与笔数后转 DTO */
+    /** 单账户重新计算当前/预计余额与笔数后转 DTO */
     private AccountDto toDtoWithBalance(Account account, String username) {
-        BigDecimal net = BigDecimal.ZERO;
+        BigDecimal projected = BigDecimal.ZERO;
         long count = 0L;
         for (Object[] row : transactionRepository.sumAmountByAccountGroupByType(account.getId())) {
             TransactionType type = (TransactionType) row[0];
-            net = net.add(signedAmount(type, NumberUtils.toBigDecimal(row[1])));
+            projected = projected.add(signedAmount(type, NumberUtils.toBigDecimal(row[1])));
             count += ((Number) row[2]).longValue();
         }
         // 作为转入方的转账（为正）
         for (Object[] row : transactionRepository.sumTransferInByAccountSingle(account.getId())) {
-            net = net.add(NumberUtils.toBigDecimal(row[0]));
+            projected = projected.add(NumberUtils.toBigDecimal(row[0]));
             count += ((Number) row[1]).longValue();
         }
-        return convertToDto(account, account.getInitialBalance().add(net), count, isDefaultAccount(account, username));
+        BigDecimal current = BigDecimal.ZERO;
+        for (Object[] row : transactionRepository.sumAmountByAccountGroupByTypeOnOrBefore(
+                account.getId(), AppClock.today())) {
+            TransactionType type = (TransactionType) row[0];
+            current = current.add(signedAmount(type, NumberUtils.toBigDecimal(row[1])));
+        }
+        for (Object[] row : transactionRepository.sumTransferInByAccountSingleOnOrBefore(
+                account.getId(), AppClock.today())) {
+            current = current.add(NumberUtils.toBigDecimal(row[0]));
+        }
+        return convertToDto(account, account.getInitialBalance().add(current),
+                account.getInitialBalance().add(projected), count, isDefaultAccount(account, username));
     }
 
     /** 该账户是否为指定用户在其所属账本的默认账户 */
@@ -319,7 +347,8 @@ public class AccountService {
         return type == TransactionType.INCOME ? amount : amount.negate();
     }
 
-    private AccountDto convertToDto(Account account, BigDecimal currentBalance, long transactionCount,
+    private AccountDto convertToDto(Account account, BigDecimal currentBalance,
+                                    BigDecimal projectedBalance, long transactionCount,
                                     boolean isDefault) {
         AccountDto dto = new AccountDto();
         dto.setId(account.getId());
@@ -327,6 +356,7 @@ public class AccountService {
         dto.setType(account.getType());
         dto.setInitialBalance(account.getInitialBalance());
         dto.setCurrentBalance(currentBalance);
+        dto.setProjectedBalance(projectedBalance);
         dto.setIcon(account.getIcon());
         dto.setColor(account.getColor());
         dto.setActive(account.isActive());

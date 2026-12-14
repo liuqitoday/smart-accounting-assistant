@@ -83,6 +83,8 @@ public class StatisticsService {
         summary.setTransactionCount(amounts.count());
         summary.setPeriodStart(startDate.format(DATE_FORMATTER));
         summary.setPeriodEnd(endDate.format(DATE_FORMATTER));
+        summary.setPreviousStart(prevStart.format(DATE_FORMATTER));
+        summary.setPreviousEnd(prevEnd.format(DATE_FORMATTER));
         summary.setPrevTotalIncome(prevIncome);
         summary.setPrevTotalExpense(prevExpense);
         summary.setIncomeChangePct(changePct(totalIncome, prevIncome));
@@ -166,6 +168,10 @@ public class StatisticsService {
         LocalDate endDate = now;
 
         switch (period != null ? period : "current_month") {
+            case "last_month":
+                startDate = now.minusMonths(1).withDayOfMonth(1);
+                endDate = now.withDayOfMonth(1).minusDays(1);
+                break;
             case "last_3_months":
                 startDate = now.minusMonths(3).withDayOfMonth(1);
                 break;

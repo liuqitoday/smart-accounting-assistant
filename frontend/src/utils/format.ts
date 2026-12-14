@@ -26,6 +26,10 @@ export const accountTypeOptions: Array<{ value: AccountType; label: string; icon
   { value: 'OTHER', label: '其他', icon: '🏦' }
 ]
 
+export function ledgerIcon(value?: string | null): string {
+  return !value || value === 'book-open' ? '📒' : value
+}
+
 export function toNumber(value: number | string | null | undefined): number {
   if (value === null || value === undefined || value === '') {
     return 0

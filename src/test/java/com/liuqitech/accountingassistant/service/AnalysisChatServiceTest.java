@@ -116,7 +116,7 @@ class AnalysisChatServiceTest {
             objectMapper);
         lenient().when(promptBuilder.buildPlannerRules()).thenReturn("operation: AGGREGATE\nperiod.preset: CURRENT_MONTH\n");
         AnalysisPromptBuilder.OptionGroup empty = new AnalysisPromptBuilder.OptionGroup(List.of(), false);
-        lenient().when(promptBuilder.buildOptions(LEDGER_ID))
+        lenient().when(promptBuilder.buildOptions(eq(LEDGER_ID), anyString()))
             .thenReturn(new AnalysisPromptBuilder.PlannerOptions(empty, empty, empty));
         lenient().when(contextService.find(LEDGER_ID, USERNAME)).thenReturn(Optional.empty());
         lenient().when(messageRepository.findRecentConversationLines(eq(LEDGER_ID), eq(USERNAME), any(Pageable.class)))
@@ -202,7 +202,7 @@ class AnalysisChatServiceTest {
         AnalysisPromptBuilder.OptionGroup accounts = new AnalysisPromptBuilder.OptionGroup(
             List.of(new AnalysisPromptBuilder.NamedOption(7L, injectedName, false)), false);
         AnalysisPromptBuilder.OptionGroup empty = new AnalysisPromptBuilder.OptionGroup(List.of(), false);
-        when(promptBuilder.buildOptions(LEDGER_ID))
+        when(promptBuilder.buildOptions(eq(LEDGER_ID), anyString()))
             .thenReturn(new AnalysisPromptBuilder.PlannerOptions(accounts, empty, empty));
         AnalysisContextSummary context = new AnalysisContextSummary(
             AnalysisPeriodSpec.of(AnalysisPeriodPreset.CURRENT_MONTH),

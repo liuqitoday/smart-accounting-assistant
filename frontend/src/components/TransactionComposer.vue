@@ -19,6 +19,7 @@
             <Sparkles aria-hidden="true" />{{ parsing ? '正在解析…' : draft.result ? '重新解析' : '解析这笔账' }}
           </button>
           <button v-if="parsing" class="button secondary" type="button" @click="cancelParsing(true)">取消解析</button>
+          <button v-if="!draft.result && !parsing && draft.text.trim() && (error || cancelled || !online)" class="button secondary" type="button" :disabled="!canEdit" @click="emit('manual', draft.text.trim())">转手动填写</button>
         </div>
       </div>
       <p v-if="parsing" class="muted-text composer-source-hint" role="status">{{ parseStage }}</p>
@@ -44,6 +45,7 @@
         <div class="form-field">
           <label for="parsed-date">日期</label>
           <input id="parsed-date" v-model="draft.result.transactionDate" class="input" type="date" required />
+          <small v-if="draft.result.transactionDate > today()" class="muted-text">到交易日才计入当前余额。</small>
         </div>
         <div class="form-field">
           <label for="parsed-account">账户</label>
@@ -51,6 +53,7 @@
             <option value="">未指定账户</option>
             <option v-for="account in activeAccounts" :key="account.id" :value="account.id">{{ account.name }}</option>
           </select>
+          <small v-if="draft.accountHint" class="muted-text">{{ draft.accountHint }}</small>
         </div>
         <div class="form-field full">
           <label for="parsed-category">分类</label>
@@ -95,17 +98,18 @@ import { useConnectivity } from '@/composables/useConnectivity'
 import { useLedgerStore } from '@/stores/ledger'
 import { saveOrQueueTransaction } from '@/stores/outbox'
 import { resolveDefaultAccountId } from '@/utils/account'
+import { today } from '@/utils/format'
 import { flattenCategories } from '@/utils/category'
 import { identifySubmission, type SubmissionIdentity } from '@/utils/submission'
 import type { AccountOption, Category, SaveTransactionRequest, Tag, TransactionParseResponse } from '@/types'
 
 const props = defineProps<{ accounts: AccountOption[]; tags: Tag[]; active: boolean }>()
-const emit = defineEmits<{ saved: [result: { queued: boolean }]; busy: [value: boolean] }>()
+const emit = defineEmits<{ saved: [result: { queued: boolean }]; busy: [value: boolean]; manual: [text: string] }>()
 const ledger = useLedgerStore()
 const ledgerId = ledger.state.activeLedger?.id
 const { online } = useConnectivity()
 const { draft, clear } = useDraft('text-transaction', {
-  text: '', result: null as TransactionParseResponse | null, tagIds: [] as number[], moreOpen: false,
+  text: '', accountHint: '', result: null as TransactionParseResponse | null, tagIds: [] as number[], moreOpen: false,
   submission: { fingerprint: '', key: '' } as SubmissionIdentity
 })
 const categories = ref<Category[]>([])
@@ -135,7 +139,10 @@ const activeAccounts = computed(() => props.accounts.filter(account => account.a
 const flatCategories = computed(() => flattenCategories(categories.value))
 const accountId = computed({
   get: () => draft.value.result?.accountId ?? '',
-  set: value => { if (draft.value.result) draft.value.result.accountId = value === '' ? null : Number(value) }
+  set: value => {
+    draft.value.accountHint = ''
+    if (draft.value.result) draft.value.result.accountId = value === '' ? null : Number(value)
+  }
 })
 watch(() => props.active, active => {
   if (active && showSourceEditor.value) void nextTick(() => textInput.value?.focus({ preventScroll: true }))
@@ -198,7 +205,11 @@ async function parse(): Promise<void> {
   try {
     const result = await transactionsApi.parseOnly(text, current.signal)
     if (controller !== current || !canEdit.value) return
-    draft.value.result = { ...result, originalText: text, accountId: result.accountId ?? resolveDefaultAccountId(props.accounts) }
+    const matches = activeAccounts.value.filter(account => account.name && text.includes(account.name))
+    const matched = matches.length === 1 ? matches[0].id : matches.length ? null : resolveDefaultAccountId(props.accounts)
+    draft.value.accountHint = result.accountId != null ? '' : matches.length === 1 ? '已按原文匹配，请核对账户。'
+      : matches.length > 1 ? '原文匹配到多个账户，请选择。' : matched ? '使用默认账户' : ''
+    draft.value.result = { ...result, originalText: text, accountId: result.accountId ?? matched }
     draft.value.tagIds = result.tags?.map(tag => tag.id) || []
     draft.value.submission = { fingerprint: '', key: '' }
     sourceExpanded.value = false

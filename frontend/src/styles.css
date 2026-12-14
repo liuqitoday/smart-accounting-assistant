@@ -619,6 +619,10 @@ a {
 }
 
 .username {
+  max-width: 14em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   color: var(--color-muted);
   font-size: 14px;
   font-weight: 650;
@@ -989,7 +993,7 @@ main h1[tabindex="-1"]:focus {
 .select,
 .textarea {
   width: 100%;
-  border: 1px solid var(--color-border);
+  border: 1px solid #9c8b70;
   border-radius: var(--radius-sm);
   background: #fffefb;
   color: var(--color-text);
@@ -1025,8 +1029,8 @@ input[type="time"].input {
 
 .input::placeholder,
 .textarea::placeholder {
-  /* 对输入框底色 #fffefb 保持 ≥3:1 */
-  color: #9d8c69;
+  color: var(--color-muted);
+  opacity: 1;
 }
 
 /* —— 按钮 —— */
@@ -1039,8 +1043,8 @@ input[type="time"].input {
   min-height: 42px;
   border: 1px solid transparent;
   border-radius: 999px;
-  background: linear-gradient(180deg, #f06a35, var(--color-primary-dark));
-  color: #fff6ec;
+  background: var(--color-primary-text);
+  color: white;
   font-weight: 750;
   padding: 9px 20px;
   box-shadow: 0 6px 16px rgba(235, 94, 40, 0.26);
@@ -1211,7 +1215,9 @@ input[type="time"].input {
 /* —— 账本切换 —— */
 
 .ledger-select {
-  max-width: 260px;
+  max-width: min(260px, 100%);
+  min-height: 44px;
+  text-overflow: ellipsis;
   border: 1px solid var(--color-border);
   border-radius: var(--radius-sm);
   background: var(--color-surface);
@@ -1298,11 +1304,12 @@ input[type="time"].input {
 
 .flow-day {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: var(--space-md);
   background: var(--color-surface-soft);
-  color: #82745a;
+  color: var(--color-muted);
   font-size: 13px;
   font-weight: 750;
   padding: 9px 16px;
@@ -1310,7 +1317,10 @@ input[type="time"].input {
 
 .flow-day-sums {
   display: flex;
-  gap: 14px;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  align-items: baseline;
+  margin-left: auto;
   font-family: var(--font-num);
   font-weight: 700;
 }
@@ -1355,6 +1365,7 @@ input[type="time"].input {
 
 .flow-sub {
   display: flex;
+  overflow-wrap: anywhere;
   flex-wrap: wrap;
   align-items: center;
   gap: 4px 8px;
@@ -1381,6 +1392,8 @@ input[type="time"].input {
 }
 
 .flow-amount {
+  color: var(--color-danger-text);
+  font-variant-numeric: tabular-nums;
   font-family: var(--font-num);
   font-size: 17px;
   font-weight: 700;
@@ -1393,18 +1406,20 @@ input[type="time"].input {
 
 .flow-actions {
   display: flex;
+  width: 94px;
   gap: 6px;
+  justify-content: flex-end;
 }
 
 .flow-actions .icon-button {
-  width: 32px;
-  height: 32px;
+  width: 44px;
+  height: 44px;
   border-radius: 10px;
   color: var(--color-muted);
 }
 
 .flow-actions .icon-button::after {
-  inset: -6px;
+  inset: 0;
 }
 
 .flow-actions .icon-button svg {
@@ -1878,22 +1893,6 @@ input[type="time"].input {
   height: 16px;
 }
 
-@media (min-width: 821px) {
-  .filter-accordion .t-acc-panel {
-    grid-template-rows: 1fr;
-    transition: none;
-  }
-
-  .filter-accordion .t-acc-panel-inner {
-    overflow: visible;
-    opacity: 1;
-    filter: none;
-    visibility: visible;
-    pointer-events: auto;
-    transition: none;
-  }
-}
-
 /* —— 工具类 —— */
 
 .mobile-only {
@@ -1961,6 +1960,11 @@ input[type="time"].input {
   .topbar-context {
     display: flex;
     justify-content: flex-end;
+  }
+
+  .topbar-context .ledger-select {
+    font-size: 13px;
+    border-radius: 16px;
   }
 
   .ledger-chip {
@@ -2086,8 +2090,13 @@ input[type="time"].input {
   }
 
   .flow-item {
-    padding: 11px 13px;
+    padding: 10px;
+    gap: 8px;
   }
+  .flow-side { gap: 8px; }
+  .flow-day { gap: 4px 8px; padding-inline: 10px; }
+  .flow-actions { width: 84px; gap: 4px; }
+  .flow-actions .icon-button { width: 40px; }
 
   .cat-icon {
     width: 38px;

@@ -69,6 +69,29 @@ public class TransactionSpecifications {
             BigDecimal maxAmount,
             boolean includeDeleted,
             boolean onlyDeleted) {
+        return buildQuery(ledgerId, keyword, type == null ? null : List.of(type), startDate, endDate,
+                tagIds, createdBy, categoryId, accountId, merchant, minAmount, maxAmount,
+                includeDeleted, onlyDeleted);
+    }
+
+    /**
+     * 多类型版本：cashFlowOnly 只查 INCOME+EXPENSE，避免把转账计入收支结果。
+     */
+    public static Specification<Transaction> buildQuery(
+            Long ledgerId,
+            String keyword,
+            List<TransactionType> types,
+            LocalDate startDate,
+            LocalDate endDate,
+            List<Long> tagIds,
+            String createdBy,
+            Long categoryId,
+            Long accountId,
+            String merchant,
+            BigDecimal minAmount,
+            BigDecimal maxAmount,
+            boolean includeDeleted,
+            boolean onlyDeleted) {
 
         return (root, query, criteriaBuilder) -> {
             List<Predicate> predicates = new ArrayList<>();
@@ -93,8 +116,8 @@ public class TransactionSpecifications {
             }
 
             // 3. 交易类型过滤
-            if (type != null) {
-                predicates.add(criteriaBuilder.equal(root.get("type"), type));
+            if (types != null && !types.isEmpty()) {
+                predicates.add(root.get("type").in(types));
             }
 
             // 4. 日期范围过滤
@@ -105,13 +128,14 @@ public class TransactionSpecifications {
                 predicates.add(criteriaBuilder.lessThanOrEqualTo(root.get("transactionDate"), endDate));
             }
 
-            // 5. 标签过滤
+            // 5. 标签过滤：用 EXISTS 子查询而非 join，避免同一交易多标签时
+            //    聚合/分页结果重复（也让 sum/count 汇总保持正确）。
             if (tagIds != null && !tagIds.isEmpty()) {
-                Join<Transaction, Tag> tagJoin = root.join("tags", JoinType.INNER);
-                predicates.add(tagJoin.get("id").in(tagIds));
-
-                // 去重（同一交易可能有多个标签）
-                query.distinct(true);
+                var tagged = query.subquery(Long.class);
+                var taggedRoot = tagged.from(Transaction.class);
+                Join<Transaction, Tag> tagJoin = taggedRoot.join("tags", JoinType.INNER);
+                tagged.select(taggedRoot.get("id")).where(tagJoin.get("id").in(tagIds));
+                predicates.add(root.get("id").in(tagged));
             }
 
             // 6. 创建人过滤（精确匹配用户名）

@@ -2,6 +2,8 @@ import type { LocationQuery, LocationQueryRaw } from 'vue-router'
 import type { AnalysisResultV2, TransactionFilters, TransactionType } from '@/types'
 
 export interface TransactionDeepLinkFilters {
+  status?: 'deleted'
+  cashFlowOnly?: '1'
   startDate?: string
   endDate?: string
   type?: TransactionType | ''
@@ -27,6 +29,8 @@ export function defaultAnalysisExamples(): string[] {
 
 export function toTransactionQuery(filters: TransactionDeepLinkFilters): LocationQueryRaw {
   const query: LocationQueryRaw = {}
+  if (filters.status === 'deleted') query.status = 'deleted'
+  if (filters.cashFlowOnly && !filters.type) query.cashFlowOnly = '1'
   if (filters.startDate) query.startDate = filters.startDate
   if (filters.endDate) query.endDate = filters.endDate
   if (filters.type) query.type = filters.type
@@ -47,6 +51,7 @@ export function filtersFromAnalysisResult(card: AnalysisResultV2): TransactionDe
     startDate: card.period?.current?.start || undefined,
     endDate: card.period?.current?.end || undefined,
     type: card.transactionType ?? '',
+    cashFlowOnly: card.transactionType ? undefined : '1',
     categoryId: asPositiveInt(filters.categoryId),
     accountId: asPositiveInt(filters.accountId),
     tagIds: asPositiveIntList(filters.tagIds),
@@ -60,6 +65,8 @@ export function filtersFromAnalysisResult(card: AnalysisResultV2): TransactionDe
 export function hydrateFiltersFromQuery(query: LocationQuery): TransactionFilters {
   return {
     type: asTransactionType(firstQueryValue(query.type)),
+    status: firstQueryValue(query.status) === 'deleted' ? 'deleted' : undefined,
+    cashFlowOnly: firstQueryValue(query.cashFlowOnly) === '1' ? '1' : undefined,
     startDate: firstQueryValue(query.startDate) || '',
     endDate: firstQueryValue(query.endDate) || '',
     tagIds: asPositiveIntList(query.tagIds),
@@ -78,6 +85,8 @@ export function normalizedQueryKey(query: LocationQuery): string {
   const filters = hydrateFiltersFromQuery(query)
   return JSON.stringify({
     type: filters.type || '',
+    status: filters.status,
+    cashFlowOnly: filters.cashFlowOnly,
     startDate: filters.startDate || '',
     endDate: filters.endDate || '',
     tagIds: [...(filters.tagIds ?? [])].sort((a, b) => a - b),

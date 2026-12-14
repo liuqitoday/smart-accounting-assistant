@@ -1,6 +1,7 @@
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { reactive } from 'vue'
+import { ApiError } from '@/api/http'
 import { useConfirmHost } from '@/composables/useConfirm'
 import { useLedgerStore } from '@/stores/ledger'
 import type { Category, Ledger, PageResponse, Transaction } from '@/types'
@@ -27,10 +28,11 @@ const stubs = {
   RecurringBillsModal: { template: '<div />' },
   TransactionFlow: {
     props: ['transactions', 'canEdit', 'editedRowId'],
-    emits: ['edit', 'remove'],
+    emits: ['edit', 'remove', 'restore'],
     template: `<div class="test-flow"><div v-for="item in transactions" :key="item.id" :data-transaction-id="item.id" :data-row-edited="item.id === editedRowId ? '' : undefined">
       {{ item.description }}<button :disabled="!canEdit" @click="$emit('edit', item)">编辑</button>
       <button class="test-delete" :disabled="!canEdit" @click="$emit('remove', item)">删除</button>
+      <button v-if="item.deletedAt" class="test-restore" :disabled="!canEdit" @click="$emit('restore', item)">恢复</button>
     </div></div>`
   }
 }
@@ -41,7 +43,7 @@ function deferred<T>() {
   return { promise, resolve, reject }
 }
 function transaction(id: number, description = `账单${id}`): Transaction {
-  return { id, amount: 28, type: 'EXPENSE', description, categoryId: 1, category: '餐饮', transactionDate: '2026-11-10', tags: [{ id: 7, name: '旅行', color: '#000', system: true }] } as Transaction
+  return { id, version: 3, amount: 28, type: 'EXPENSE', description, categoryId: 1, category: '餐饮', transactionDate: '2026-11-10', tags: [{ id: 7, name: '旅行', color: '#000', system: true }] } as Transaction
 }
 function page(description: string, number = 0): PageResponse<Transaction> {
   return { content: [transaction(number + 1, description)], number, size: 20, totalElements: 40, totalPages: 2, first: number === 0, last: number === 1 }
@@ -59,7 +61,7 @@ beforeEach(() => {
   api.categories.mockReset().mockResolvedValue(categories)
   api.detail.mockReset().mockResolvedValue(transaction(1, '详情账单'))
   api.update.mockReset().mockResolvedValue(transaction(1))
-  api.remove.mockReset().mockResolvedValue(undefined)
+  api.remove.mockReset().mockImplementation(async id => ({ ...transaction(id, id === 1 ? '原来的账单' : undefined), version: 4 }))
   api.restore.mockReset().mockResolvedValue(undefined)
   useLedgerStore().state.activeLedger = { id: 1, name: '测试账本', myRole: 'OWNER' } as Ledger
   window.matchMedia = vi.fn().mockReturnValue({ matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn() })
@@ -169,6 +171,24 @@ describe('TransactionsView responsive data flow', () => {
     expect(api.updateTags).not.toHaveBeenCalled()
   })
 
+  it('keeps the draft on conflict and merges only the note into the latest version after confirmation', async () => {
+    const wrapper = mountView()
+    await flushPromises()
+    await wrapper.get('.test-flow button').trigger('click')
+    await flushPromises()
+    await wrapper.get('#edit-transaction-note').setValue('新备注')
+    api.update.mockRejectedValueOnce(new ApiError('交易已经变更', 409, { success: false, data: null, message: '', errorCode: 'VERSION_CONFLICT' }))
+    api.detail.mockResolvedValueOnce({ ...transaction(1), amount: 35, version: 5, tags: [] })
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+    expect(api.update).toHaveBeenCalledWith(1, expect.objectContaining({ expectedVersion: 3, amount: 28 }))
+    expect(wrapper.get('[role="alert"]').text()).toContain('35.00')
+    expect(wrapper.get<HTMLTextAreaElement>('#edit-transaction-note').element.value).toBe('新备注')
+    await wrapper.get('[role="alert"] button').trigger('click')
+    await flushPromises()
+    expect(api.update).toHaveBeenLastCalledWith(1, expect.objectContaining({ expectedVersion: 5, amount: 35, tagIds: [], note: '新备注' }))
+  })
+
   it('calls out only the edited row once the fresh list and modal exit are ready', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
     const scrollTo = vi.spyOn(window, 'scrollTo').mockImplementation(() => {})
@@ -257,7 +277,7 @@ describe('TransactionsView responsive data flow', () => {
     await remove.trigger('click')
     useConfirmHost().settle(true)
     await flushPromises()
-    expect(api.remove).toHaveBeenCalledWith(1)
+    expect(api.remove).toHaveBeenCalledWith(1, 3)
     expect(wrapper.find('[data-transaction-id="1"]').exists()).toBe(false)
     const undo = wrapper.get<HTMLButtonElement>('.transaction-notice button')
     expect(undo.attributes('aria-label')).toBe('撤销删除「原来的账单」')
@@ -265,9 +285,24 @@ describe('TransactionsView responsive data flow', () => {
     expect(wrapper.get('.mutation-announcement').text()).toContain('5 秒内可撤销')
     await undo.trigger('click')
     await flushPromises()
-    expect(api.restore).toHaveBeenCalledWith(1)
+    expect(api.restore).toHaveBeenCalledWith(1, 4)
     expect(wrapper.get('.transaction-notice').text()).toBe('已恢复「原来的账单」。')
     expect(document.activeElement).toBe(wrapper.get('[data-transaction-id="1"] button').element)
+  })
+
+  it('从最近删除确认恢复时使用列表中的版本，随后移除对应行', async () => {
+    route.query = { status: 'deleted' }
+    api.list.mockResolvedValueOnce({ ...page('已删账单'), content: [{ ...transaction(8), deletedAt: '2026-12-12', version: 6 }] })
+      .mockResolvedValueOnce({ ...page('已删账单'), content: [] })
+    const wrapper = mountView()
+    await flushPromises()
+    expect(api.list).toHaveBeenLastCalledWith(expect.objectContaining({ status: 'deleted' }))
+    await wrapper.get('.test-restore').trigger('click')
+    expect(api.restore).not.toHaveBeenCalled()
+    useConfirmHost().settle(true)
+    await flushPromises()
+    expect(api.restore).toHaveBeenCalledWith(8, 6)
+    expect(wrapper.find('.test-restore').exists()).toBe(false)
   })
 
   it('keeps a pending deletion undo when another row is edited', async () => {
@@ -286,7 +321,7 @@ describe('TransactionsView responsive data flow', () => {
     expect(wrapper.get('.transaction-notice').text()).toContain('交易记录已更新。')
     await undo.trigger('click')
     await flushPromises()
-    expect(api.restore).toHaveBeenCalledWith(2)
+    expect(api.restore).toHaveBeenCalledWith(2, 4)
   })
 
   it('expires undo after five seconds without waiting for a delayed list refresh', async () => {

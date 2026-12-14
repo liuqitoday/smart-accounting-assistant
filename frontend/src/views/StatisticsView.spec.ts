@@ -4,7 +4,7 @@ import { h, KeepAlive, ref } from 'vue'
 
 const api = vi.hoisted(() => ({ summary: vi.fn(), byCategory: vi.fn(), dailyTrend: vi.fn(), trend: vi.fn(), topExpenses: vi.fn() }))
 const charts = vi.hoisted(() => ({ created: vi.fn(), updated: vi.fn(), destroyed: vi.fn(), active: vi.fn(), hit: vi.fn() }))
-vi.mock('@/api', () => ({ statisticsApi: api }))
+vi.mock('@/api', () => ({ statisticsApi: api, transactionsApi: { capabilities: async () => ({ textParsingEnabled: false }) } }))
 vi.mock('chart.js', () => {
   class Chart {
     static register(): void {}
@@ -24,7 +24,7 @@ vi.mock('chart.js', () => {
 import StatisticsView from './StatisticsView.vue'
 const stubs = {
   PageHeader: { template: '<div />' },
-  RouterLink: { template: '<a><slot /></a>' },
+  RouterLink: { props: ['to'], template: '<a :data-target="JSON.stringify(to)"><slot /></a>' },
   MessageBanner: { template: '<div />' },
   StatDelta: { template: '<span />' }
 }
@@ -118,6 +118,18 @@ describe('StatisticsView summary entry motion', () => {
 })
 
 describe('StatisticsView category chart selection', () => {
+  it('选择上月后分类明细与汇总使用相同日期范围', async () => {
+    api.summary.mockResolvedValue({ ...summary, periodStart: '2026-10-01', periodEnd: '2026-10-31' })
+    const wrapper = mountView()
+    await flushPromises()
+    await wrapper.get('#period-tab-last_month').trigger('click')
+    await flushPromises()
+    expect(api.dailyTrend).toHaveBeenLastCalledWith('last_month')
+    expect(JSON.parse(wrapper.get('.category-link').attributes('data-target'))).toEqual({
+      name: 'transactions', query: { startDate: '2026-10-01', endDate: '2026-10-31', type: 'EXPENSE', categoryId: '1' }
+    })
+  })
+
   const transportation = { categoryId: 4, categoryName: '交通', amount: 50, percentage: 20, transactionCount: 2 }
   const categoryRows = [...category, transportation]
 

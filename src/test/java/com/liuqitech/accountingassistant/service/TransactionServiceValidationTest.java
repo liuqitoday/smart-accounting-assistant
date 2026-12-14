@@ -13,6 +13,8 @@ import com.liuqitech.accountingassistant.exception.BusinessException;
 import com.liuqitech.accountingassistant.mapper.TransactionMapper;
 import com.liuqitech.accountingassistant.repository.AccountRepository;
 import com.liuqitech.accountingassistant.repository.TransactionRepository;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import jakarta.persistence.EntityManager;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -22,6 +24,7 @@ import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
@@ -41,6 +44,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.times;
@@ -83,6 +87,9 @@ class TransactionServiceValidationTest {
                 accountRepository,
                 transactionMapper,
                 new TransactionTemplate(transactionManager),
+                mock(EntityManager.class),
+                mock(JdbcTemplate.class),
+                new ObjectMapper(),
                 "test-model"
         );
     }

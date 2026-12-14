@@ -58,7 +58,10 @@ const cards = computed<Array<AnalysisQueryResult | AnalysisResultV2>>(() => {
 
 const followUps = computed<AnalysisFollowUp[]>(() => {
   const result = parsed.value
-  if (result.version === 2) return result.payload.followUps
+  if (result.version === 2) {
+    const hasDetails = result.payload.results.some(card => card.kind !== 'UNKNOWN')
+    return result.payload.followUps.filter(item => !hasDetails || item.label !== '查看明细')
+  }
   if (result.version === 1) {
     return result.followUps.map(question => ({ label: question, question }))
   }

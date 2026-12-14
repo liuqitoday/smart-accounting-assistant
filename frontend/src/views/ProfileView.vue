@@ -1,6 +1,6 @@
 <template>
   <div class="view-page">
-    <PageHeader title="我的" subtitle="管理账户、标签和账本,切换当前记账空间。" />
+    <PageHeader title="我的" subtitle="管理账户、标签和账本。" />
 
     <section class="section-stack">
       <div class="card profile-card">
@@ -8,16 +8,11 @@
         <div class="profile-info">
           <h2>{{ auth.state.username }}</h2>
           <p v-if="ledger.state.activeLedger">
-            当前账本:{{ ledger.state.activeLedger.icon || '📒' }} {{ ledger.state.activeLedger.name }}
+            {{ ledgerIcon(ledger.state.activeLedger.icon) }} {{ ledger.state.activeLedger.name }}
             <span class="badge neutral">{{ roleLabel(ledger.state.activeLedger.myRole) }}</span>
           </p>
           <p v-else class="muted-text">还没有账本,先创建一个吧</p>
         </div>
-      </div>
-
-      <div v-if="ledger.state.ledgers.length > 1" class="card switch-card">
-        <span class="switch-label">切换账本</span>
-        <LedgerSelector />
       </div>
 
       <nav class="panel menu-list">
@@ -67,11 +62,10 @@ import { BookOpen, ChevronRight, KeyRound, Landmark, Tags, Smartphone, PlugZap }
 import UiModal from '@/components/UiModal.vue'
 import { useInstall } from '@/composables/useInstall'
 import ChangePasswordModal from '@/components/ChangePasswordModal.vue'
-import LedgerSelector from '@/components/LedgerSelector.vue'
 import PageHeader from '@/components/PageHeader.vue'
 import { useAuthStore } from '@/stores/auth'
 import { useLedgerStore } from '@/stores/ledger'
-import { roleLabel } from '@/utils/format'
+import { ledgerIcon, roleLabel } from '@/utils/format'
 
 const router = useRouter()
 const auth = useAuthStore()
@@ -135,18 +129,6 @@ async function handlePasswordChanged(): Promise<void> {
   margin: 7px 0 0;
   color: var(--color-muted);
   font-size: 14px;
-}
-
-.switch-card {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-md);
-  padding: 16px var(--space-lg);
-}
-
-.switch-label {
-  font-weight: 750;
 }
 
 .menu-list {

@@ -108,7 +108,12 @@
     </template>
 
     <template v-if="breakdownSeries">
-      <div v-if="breakdownSeries.length" @keydown.esc="clearSelection">
+      <ul v-if="breakdownSeries.length && card.metric === 'AVG'" class="legend-list">
+        <li v-for="(item, index) in breakdownSeries" :key="index" class="rank-row">
+          <span class="legend-label">{{ item.label }}</span><span class="legend-value">笔均 {{ item.displayValue }}</span>
+        </li>
+      </ul>
+      <div v-else-if="breakdownSeries.length" @keydown.esc="clearSelection">
         <div class="chart-wrap donut">
           <DoughnutChart
             :label="chartAriaLabel"
@@ -220,11 +225,18 @@ const breakdownSeries = computed(() => {
   }
   const named = v2.value
   if (named?.kind === 'BREAKDOWN') {
-    return named.rows.map(row => ({
+    const series = named.rows.map(row => ({
       label: row.label || '未知',
       value: toNumber(row.value),
       displayValue: formatAnalysisValue(row.value, named.unit)
     }))
+    if (named.metric !== 'AVG' && named.total != null) {
+      const scale = named.unit === 'COUNT' ? 1 : 100
+      const shown = series.reduce((sum, item) => sum + Math.round(item.value * scale), 0)
+      const other = (Math.round(toNumber(named.total) * scale) - shown) / scale
+      if (other > 0) series.push({ label: '其余合计', value: other, displayValue: formatAnalysisValue(other, named.unit) })
+    }
+    return series
   }
   return null
 })
@@ -271,6 +283,21 @@ const filterSummary = computed(() => {
   return parts.join(' · ')
 })
 
+const trendSeries = computed(() => {
+  const named = v2.value
+  if (named?.kind !== 'TREND' && named?.kind !== 'AVERAGE_BY_PERIOD') return []
+  const line = (label: string, field: 'value' | 'income' | 'expense', color: string) => ({
+    label, data: named.points.map(point => toNumber(point[field])), borderColor: color,
+    backgroundColor: color, tension: 0.35
+  })
+  if (named.metric === 'SUM' && !named.transactionType) {
+    return [line('收入', 'income', '#237A4C'), line('支出', 'expense', '#BF4218')]
+  }
+  const type = named.transactionType === 'INCOME' ? '收入' : named.transactionType === 'EXPENSE' ? '支出' : ''
+  const metric = named.metric === 'COUNT' ? '笔数' : named.metric === 'AVG' ? '笔均金额' : '总额'
+  return [line(type + metric, 'value', named.transactionType === 'INCOME' ? '#237A4C' : '#BF4218')]
+})
+
 const chartAriaLabel = computed(() => {
   if (breakdownSeries.value) {
     const groups = breakdownSeries.value.map(item => `${item.label} ${item.displayValue}`)
@@ -285,9 +312,10 @@ const chartAriaLabel = computed(() => {
   }
   const named = v2.value
   if (named?.kind === 'TREND' || named?.kind === 'AVERAGE_BY_PERIOD') {
-    const points = named.points.map(point => (
-      `${point.period}：收入 ${formatAnalysisValue(point.income, named.unit)}，支出 ${formatAnalysisValue(point.expense, named.unit)}`
-    ))
+    const points = named.points.map((point, index) => {
+      const labels = trendSeries.value.map(series => `${series.label} ${formatAnalysisValue(series.data[index], named.unit)}`)
+      return `${point.period}：${labels.join('，')}`
+    })
     return `${named.title || '收支趋势'}。${points.join('；')}`
   }
   return props.card.title || '分析结果'
@@ -315,9 +343,11 @@ function openTransactions(): void {
 onMounted(renderChart)
 onBeforeUnmount(() => chart.value?.destroy())
 watch(() => props.card, clearSelection)
+watch(() => props.card, renderChart, { flush: 'post' })
 
 function renderChart(): void {
   chart.value?.destroy()
+  chart.value = null
   if (!chartCanvas.value) return
 
   const legacy = v1.value
@@ -360,27 +390,18 @@ function renderChart(): void {
       type: 'line',
       data: {
         labels: named.points.map(point => point.period),
-        datasets: [
-          {
-            label: '收入',
-            data: named.points.map(point => toNumber(point.income)),
-            borderColor: '#2F9C63',
-            backgroundColor: 'rgba(47, 156, 99, 0.12)',
-            tension: 0.35
-          },
-          {
-            label: '支出',
-            data: named.points.map(point => toNumber(point.expense)),
-            borderColor: '#EB5E28',
-            backgroundColor: 'rgba(235, 94, 40, 0.1)',
-            tension: 0.35
-          }
-        ]
+        datasets: trendSeries.value
       },
       options: {
         ...chartCanvasOptions,
-        plugins: { legend: { position: 'bottom' } },
-        scales: { y: { beginAtZero: true } }
+        plugins: {
+          legend: { position: 'bottom' },
+          tooltip: { callbacks: { label: context => `${context.dataset.label} ${formatAnalysisValue(Number(context.raw), named.unit)}` } }
+        },
+        scales: { y: { beginAtZero: true, ticks: {
+          precision: named.unit === 'COUNT' ? 0 : 2,
+          callback: value => formatAnalysisValue(value, named.unit)
+        } } }
       }
     })
   }

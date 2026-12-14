@@ -18,7 +18,7 @@
     <div v-else class="grid cols-3">
       <article v-for="item in ledgerStore.state.ledgers" :key="item.id" class="card ledger-card">
         <div class="ledger-card-head">
-          <div class="ledger-avatar" :style="{ background: item.color || '#EB5E28' }">{{ item.icon || '📒' }}</div>
+          <div class="ledger-avatar" :style="{ background: item.color || '#EB5E28' }">{{ ledgerIcon(item.icon) }}</div>
           <div>
             <h2>{{ item.name }}</h2>
             <p>{{ item.description || '暂无描述' }}</p>
@@ -184,7 +184,7 @@ import { useConfirm } from '@/composables/useConfirm'
 import { useMessage } from '@/composables/useMessage'
 import { useLedgerStore } from '@/stores/ledger'
 import type { Ledger, LedgerMember, LedgerRole } from '@/types'
-import { formatDate, roleLabel } from '@/utils/format'
+import { formatDate, ledgerIcon, roleLabel } from '@/utils/format'
 
 const router = useRouter()
 const ledgerStore = useLedgerStore()
@@ -236,7 +236,7 @@ function openEdit(ledger: Ledger): void {
   Object.assign(ledgerForm, {
     name: ledger.name,
     description: ledger.description || '',
-    icon: ledger.icon || '📒',
+    icon: ledgerIcon(ledger.icon),
     color: ledger.color || '#EB5E28'
   })
   clearModalMessage()

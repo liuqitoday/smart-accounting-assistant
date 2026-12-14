@@ -6,12 +6,21 @@ export interface SubmissionIdentity {
 }
 
 /** Keep the same retry key until the user changes the submitted values. */
-export function identifySubmission(payload: SaveTransactionRequest, identity: SubmissionIdentity): SaveTransactionRequest {
+type IdentifiableSubmission = SaveTransactionRequest | {
+  fromAccountId: number
+  toAccountId: number
+  amount: number | string
+  transferDate?: string
+  note?: string | null
+  clientRequestId?: string
+}
+
+export function identifySubmission<Payload extends IdentifiableSubmission>(payload: Payload, identity: SubmissionIdentity): Payload & { clientRequestId: string } {
   const { clientRequestId: _ignored, ...values } = payload
-  const fingerprint = JSON.stringify({ ...values, tagIds: [...(values.tagIds || [])].sort((a, b) => a - b) })
+  const fingerprint = JSON.stringify({ ...values, ...('type' in payload ? { tagIds: [...(payload.tagIds || [])].sort((left, right) => left - right) } : {}) })
   if (identity.fingerprint !== fingerprint || !identity.key) {
     identity.fingerprint = fingerprint
     identity.key = crypto.randomUUID()
   }
-  return { ...values, clientRequestId: identity.key }
+  return { ...payload, clientRequestId: identity.key }
 }

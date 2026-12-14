@@ -50,6 +50,22 @@ describe('可靠待同步账目', () => {
     expect(useOutbox().entries.value).toHaveLength(0)
   })
 
+  it('首次发送过期后只在原用户登录时用原请求号重试', async () => {
+    const owner = `audit-${user}`
+    mocks.save.mockRejectedValueOnce(new ApiError('登录过期', 401)).mockResolvedValue({ id: 11 })
+    expect(await saveOrQueueTransaction(payload, 3)).toEqual({ queued: true })
+    rememberSession('other')
+    expect(useOutbox().entries.value).toHaveLength(0)
+    await useOutbox().sync()
+    expect(mocks.save).toHaveBeenCalledTimes(1)
+    rememberSession(owner)
+    await useOutbox().sync()
+    await useOutbox().sync()
+    expect(mocks.save).toHaveBeenCalledTimes(2)
+    expect(mocks.save).toHaveBeenLastCalledWith(payload, 3)
+    expect(useOutbox().entries.value).toHaveLength(0)
+  })
+
   it('切换用户不会替另一个用户同步待办', async () => {
     vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false)
     await saveOrQueueTransaction(payload)

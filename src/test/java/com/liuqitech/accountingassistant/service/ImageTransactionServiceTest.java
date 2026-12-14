@@ -405,7 +405,7 @@ class ImageTransactionServiceTest {
 
     private ImageTransactionService createService(boolean enabled) {
         return new ImageTransactionService(chatModel, categoryService, correctionService, accountRepository,
-                enabled, "existing-configured-model");
+                enabled, "existing-configured-model", "test-key");
     }
 
     private ImageTransactionService.ValidatedImage validated() {

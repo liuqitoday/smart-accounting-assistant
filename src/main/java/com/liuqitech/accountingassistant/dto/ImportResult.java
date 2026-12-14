@@ -11,6 +11,8 @@ public class ImportResult {
     private int totalRows;
     private int createdCount;
     private int updatedCount;
+    /** 同一批次重试时，已成功且内容未变的行数。 */
+    private int skippedCount;
     private int errorCount;
     private List<ImportError> errors = new ArrayList<>();
 
@@ -39,6 +41,14 @@ public class ImportResult {
 
     public void setUpdatedCount(int updatedCount) {
         this.updatedCount = updatedCount;
+    }
+
+    public int getSkippedCount() {
+        return skippedCount;
+    }
+
+    public void setSkippedCount(int skippedCount) {
+        this.skippedCount = skippedCount;
     }
 
     public int getErrorCount() {

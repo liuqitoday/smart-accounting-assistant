@@ -24,6 +24,19 @@ beforeEach(() => {
 afterEach(() => mounted.splice(0).forEach(wrapper => wrapper.unmount()))
 
 describe('首页快速记账与真实加载状态', () => {
+  it('无模型时手动记账是主入口，可查看预记账详情', async () => {
+    capabilities.mockResolvedValue({ textParsingEnabled: false, imageParsingEnabled: false })
+    recent.mockResolvedValue([{ id: 1, type: 'EXPENSE', description: '下月房租', amount: '2500', transactionDate: '2099-06-01' }])
+    const wrapper = render()
+    await flushPromises()
+    expect(wrapper.text()).not.toContain('说一句')
+    await wrapper.get('.record-primary').trigger('click')
+    expect(useRecording().state.mode).toBe('manual')
+    expect(wrapper.get('.recent-list').text()).toContain('待发生')
+    await wrapper.get('.recent-list button').trigger('click')
+    expect(wrapper.getComponent({ name: 'TransactionDetail' }).props('modelValue')).toMatchObject({ id: 1 })
+  })
+
   it('点击入口立即打开对应记账方式', async () => {
     capabilities.mockResolvedValue({ imageParsingEnabled: true })
     const wrapper = render()

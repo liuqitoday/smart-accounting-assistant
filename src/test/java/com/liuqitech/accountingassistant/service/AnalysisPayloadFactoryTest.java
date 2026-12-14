@@ -152,6 +152,7 @@ class AnalysisPayloadFactoryTest {
                     1L, "餐饮", "生活", new BigDecimal("60.00"), 2L, new BigDecimal("60.00")),
                 new DerivedMetricCalculator.BreakdownValues.Row(
                     2L, "交通", "出行", new BigDecimal("40.00"), 1L, new BigDecimal("40.00"))),
+            new BigDecimal("100.00"),
             false);
         return new AnalysisExecutionOutcome(
             AnalysisResponseStatus.OK, List.of(aggregate, breakdown), List.of());
@@ -179,6 +180,7 @@ class AnalysisPayloadFactoryTest {
                 PERIOD, AnalysisFilters.empty(), List.of(),
                 List.of(new DerivedMetricCalculator.BreakdownValues.Row(
                     1L, "餐饮", "生活", new BigDecimal("60.00"), 2L, new BigDecimal("60.00"))),
+                new BigDecimal("60.00"),
                 false);
             case TREND -> new TrendResult(
                 "月趋势", AnalysisMetric.SUM, AnalysisUnit.CNY, TransactionType.EXPENSE,

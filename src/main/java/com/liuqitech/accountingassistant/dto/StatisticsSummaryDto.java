@@ -13,6 +13,9 @@ public class StatisticsSummaryDto {
     private Long transactionCount;
     private String periodStart;
     private String periodEnd;
+    /** 环比对照期起止（与上一行同口径，供界面标注） */
+    private String previousStart;
+    private String previousEnd;
     /** 上一同期收入（用于环比） */
     private BigDecimal prevTotalIncome;
     /** 上一同期支出 */
@@ -77,6 +80,22 @@ public class StatisticsSummaryDto {
 
     public void setPeriodEnd(String periodEnd) {
         this.periodEnd = periodEnd;
+    }
+
+    public String getPreviousStart() {
+        return previousStart;
+    }
+
+    public void setPreviousStart(String previousStart) {
+        this.previousStart = previousStart;
+    }
+
+    public String getPreviousEnd() {
+        return previousEnd;
+    }
+
+    public void setPreviousEnd(String previousEnd) {
+        this.previousEnd = previousEnd;
     }
 
     public BigDecimal getPrevTotalIncome() {

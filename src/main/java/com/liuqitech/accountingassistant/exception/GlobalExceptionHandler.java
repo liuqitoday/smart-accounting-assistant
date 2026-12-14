@@ -52,7 +52,11 @@ public class GlobalExceptionHandler {
     @ExceptionHandler(BusinessException.class)
     public ResponseEntity<ApiResponse<Void>> handleBusinessException(BusinessException e) {
         logger.warn("业务异常: {}", e.getMessage());
-        return ResponseEntity.badRequest()
+        HttpStatus status = switch (e.getErrorCode() == null ? "" : e.getErrorCode()) {
+            case "VERSION_CONFLICT", "IMPORT_CONFLICT" -> HttpStatus.CONFLICT;
+            default -> HttpStatus.BAD_REQUEST;
+        };
+        return ResponseEntity.status(status)
                 .body(ApiResponse.error(e.getMessage(), e.getErrorCode()));
     }
 

@@ -3,6 +3,7 @@ const ACTIVE_LEDGER_KEY = 'activeLedgerId'
 const SESSION_KEY = `${PREFIX}session`
 const MAX_AGE = 7 * 24 * 60 * 60 * 1000
 let sessionEpoch = 0
+let windowLedger: string | undefined
 
 export function currentSessionEpoch(): number { return sessionEpoch }
 export function advanceSessionEpoch(): void { sessionEpoch += 1 }
@@ -35,18 +36,17 @@ export function removeLocalMatching(prefix: string): void {
   } catch { /* Private browsing can disable storage. */ }
 }
 
-/**
- * 活动账本的唯一读写入口。传输层（X-Ledger-Id 请求头）与账本 store 都通过它
- * 访问同一个键，避免两处各自记录 localStorage 键名而漂移。
- */
 export function activeLedgerId(): string {
-  try { return localStorage.getItem(ACTIVE_LEDGER_KEY) || '' } catch { return '' }
+  if (windowLedger !== undefined) return windowLedger
+  try { return sessionStorage.getItem(ACTIVE_LEDGER_KEY) ?? localStorage.getItem(ACTIVE_LEDGER_KEY) ?? '' } catch { return '' }
 }
 
 export function setActiveLedgerId(id: number | string | null | undefined): void {
+  windowLedger = String(id ?? '')
+  try { sessionStorage.setItem(ACTIVE_LEDGER_KEY, windowLedger) } catch { /* Storage may be unavailable. */ }
   try {
-    if (id === null || id === undefined || id === '') localStorage.removeItem(ACTIVE_LEDGER_KEY)
-    else localStorage.setItem(ACTIVE_LEDGER_KEY, String(id))
+    if (!windowLedger) localStorage.removeItem(ACTIVE_LEDGER_KEY)
+    else localStorage.setItem(ACTIVE_LEDGER_KEY, windowLedger)
   } catch { /* Storage may be unavailable. */ }
 }
 
@@ -73,10 +73,10 @@ export function ledgerScope(): string {
   return `${userScope()}:${activeLedgerId() || 'none'}`
 }
 
-export function clearUserLocalData(): void {
+export function clearUserLocalData(keepDrafts = false): void {
   const user = userScope()
   removeLocalMatching(`query:${user}:`)
-  removeLocalMatching(`draft:${user}:`)
+  if (!keepDrafts) removeLocalMatching(`draft:${user}:`)
   removeLocal('session')
   // Pending submissions are retained under their owner until that same user
   // signs in again. Expiring a session must not silently discard a saved draft.

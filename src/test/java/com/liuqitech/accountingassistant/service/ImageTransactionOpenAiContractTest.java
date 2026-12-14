@@ -57,7 +57,7 @@ class ImageTransactionOpenAiContractTest {
         CategoryService categories = mock(CategoryService.class);
         when(categories.getFullCategoryTreeText()).thenReturn("支出：餐饮");
         service = new ImageTransactionService(model, categories, mock(CategoryCorrectionService.class),
-                mock(AccountRepository.class), true, "configured-vision-model");
+                mock(AccountRepository.class), true, "configured-vision-model", "test-key");
         ByteArrayOutputStream bytes = new ByteArrayOutputStream();
         BufferedImage fixture = new BufferedImage(2, 2, BufferedImage.TYPE_INT_RGB);
         assertTrue(ImageIO.write(fixture, "png", bytes));

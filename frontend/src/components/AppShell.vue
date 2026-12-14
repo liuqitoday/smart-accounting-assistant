@@ -32,16 +32,11 @@
         </RouterLink>
 
         <div class="topbar-context">
-          <span v-if="ledger.state.activeLedger" class="ledger-chip">
-            <span class="ledger-dot" :style="{ background: ledger.state.activeLedger.color || '#EB5E28' }" />
-            {{ ledger.state.activeLedger.icon || '📒' }} {{ ledger.state.activeLedger.name }}
-            <small>{{ roleLabel(ledger.state.activeLedger.myRole) }}</small>
-          </span>
+          <LedgerSelector v-if="ledger.state.ledgers.length" />
           <span v-else class="ledger-chip muted">尚未创建账本</span>
         </div>
 
         <div class="topbar-actions desktop-only">
-          <LedgerSelector v-if="ledger.state.ledgers.length" />
           <div ref="accountMenuRef" class="account-menu-wrap">
             <button
               ref="accountTriggerRef"
@@ -96,7 +91,7 @@
           <span>明细</span>
         </RouterLink>
         <span class="tab-record-wrap">
-          <button class="tab-record" type="button" aria-label="记一笔" @click="goRecord">
+          <button class="tab-record" type="button" :disabled="!ledger.canEdit.value" :aria-label="ledger.canEdit.value ? '记一笔' : '当前账本只读'" @click="goRecord">
             <Plus />
           </button>
         </span>
@@ -142,7 +137,6 @@ import LedgerSelector from '@/components/LedgerSelector.vue'
 import { useAuthStore } from '@/stores/auth'
 import { useLedgerStore } from '@/stores/ledger'
 import { cssMs } from '@/utils/css'
-import { roleLabel } from '@/utils/format'
 
 const router = useRouter()
 const navigation = useNavigation()

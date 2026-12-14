@@ -188,7 +188,7 @@ public class AnalysisChatService {
             + "\n当前业务日期：" + today + "；星期：" + today.getDayOfWeek()
             + "；业务时区：" + AppClock.ZONE.getId() + "。\n";
         Map<String, Object> data = new LinkedHashMap<>();
-        data.put("availableOptions", promptBuilder.buildOptions(ledgerId));
+        data.put("availableOptions", promptBuilder.buildOptions(ledgerId, question));
         data.put("previousContext", priorContext.orElse(null));
         List<Map<String, String>> conversation = new ArrayList<>();
         for (int i = recent.size() - 1; i >= 0; i--) {

@@ -1,12 +1,16 @@
 package com.liuqitech.accountingassistant.service;
 
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.liuqitech.accountingassistant.dto.ImportResult;
 import com.liuqitech.accountingassistant.dto.PageResponseDto;
 import com.liuqitech.accountingassistant.dto.SaveTransactionRequest;
 import com.liuqitech.accountingassistant.dto.TransactionAndCategoryParseResult;
 import com.liuqitech.accountingassistant.dto.TransactionDto;
+import com.liuqitech.accountingassistant.dto.TransactionPageDto;
 import com.liuqitech.accountingassistant.dto.TransactionParseRequest;
 import com.liuqitech.accountingassistant.dto.TransactionParseResponse;
+import com.liuqitech.accountingassistant.dto.TransactionTotalsDto;
 import com.liuqitech.accountingassistant.dto.UpdateTransactionRequest;
 import com.liuqitech.accountingassistant.entity.Account;
 import com.liuqitech.accountingassistant.entity.Category;
@@ -20,6 +24,11 @@ import com.liuqitech.accountingassistant.repository.AccountRepository;
 import com.liuqitech.accountingassistant.repository.TransactionRepository;
 import com.liuqitech.accountingassistant.repository.specification.TransactionSpecifications;
 import com.liuqitech.accountingassistant.util.AppClock;
+import jakarta.persistence.EntityManager;
+import jakarta.persistence.criteria.CriteriaBuilder;
+import jakarta.persistence.criteria.CriteriaQuery;
+import jakarta.persistence.criteria.Predicate;
+import jakarta.persistence.criteria.Root;
 import org.apache.commons.csv.CSVFormat;
 import org.apache.commons.csv.CSVParser;
 import org.apache.commons.csv.CSVPrinter;
@@ -32,6 +41,7 @@ import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Sort;
 import org.springframework.data.jpa.domain.Specification;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -47,6 +57,8 @@ import java.nio.charset.Charset;
 import java.nio.charset.CharsetDecoder;
 import java.nio.charset.CodingErrorAction;
 import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.time.LocalDate;
 import java.time.format.DateTimeFormatter;
 import java.util.*;
@@ -74,6 +86,9 @@ public class TransactionService {
     private final AccountRepository accountRepository;
     private final TransactionMapper transactionMapper;
     private final TransactionTemplate transactionTemplate;
+    private final EntityManager entityManager;
+    private final JdbcTemplate jdbc;
+    private final ObjectMapper objectMapper;
     private final String configuredAiModelName;
 
     public TransactionService(TransactionRepository transactionRepository,
@@ -85,6 +100,9 @@ public class TransactionService {
                               AccountRepository accountRepository,
                               TransactionMapper transactionMapper,
                               TransactionTemplate transactionTemplate,
+                              EntityManager entityManager,
+                              JdbcTemplate jdbc,
+                              ObjectMapper objectMapper,
                               @Value("${spring.ai.openai.chat.options.model:gpt-3.5-turbo}") String configuredAiModelName) {
         this.transactionRepository = transactionRepository;
         this.aiParserService = aiParserService;
@@ -95,6 +113,9 @@ public class TransactionService {
         this.accountRepository = accountRepository;
         this.transactionMapper = transactionMapper;
         this.transactionTemplate = transactionTemplate;
+        this.entityManager = entityManager;
+        this.jdbc = jdbc;
+        this.objectMapper = objectMapper;
         this.configuredAiModelName = configuredAiModelName;
     }
     
@@ -410,6 +431,7 @@ public class TransactionService {
             if (existingTransaction.getType() == TransactionType.TRANSFER) {
                 throw new BusinessException("转账不能通过普通交易接口修改，请使用转账专用功能");
             }
+            checkExpectedVersion(existingTransaction, request.getExpectedVersion());
 
             Category managedCategory = requireRegularCategory(request.getCategoryId(), request.getType());
             Set<Tag> updatedTags = request.getTagIds() == null ? null
@@ -425,51 +447,71 @@ public class TransactionService {
     }
 
     /**
+     * 删除/恢复的结果：changed=false 表示记录不存在或状态已符合目标；
+     * transaction 仅在请求带 expectedVersion 时返回，供客户端拿到新版本号。
+     */
+    public record MutationResult(boolean changed, TransactionDto transaction) {
+        static MutationResult unchanged() { return new MutationResult(false, null); }
+    }
+
+    /**
      * 删除交易记录（软删除，限定当前账本；角色权限由拦截器保证为 EDITOR 及以上）
      */
     @Transactional
-    public boolean deleteTransaction(Long id, Long ledgerId) {
+    public MutationResult deleteTransaction(Long id, Long ledgerId, Long expectedVersion) {
         logger.debug("账本 {} 软删除交易记录: {}", ledgerId, id);
 
         Optional<Transaction> transactionOpt = validateTransactionAccess(id, ledgerId);
         if (transactionOpt.isEmpty()) {
-            return false;
+            return MutationResult.unchanged();
         }
 
         Transaction t = transactionOpt.get();
         if (t.getDeletedAt() != null) {
             logger.warn("交易记录 {} 已被删除", id);
-            return false;
+            return MutationResult.unchanged();
         }
+        checkExpectedVersion(t, expectedVersion);
 
         t.setDeletedAt(AppClock.now());
-        transactionRepository.save(t);
+        Transaction saved = transactionRepository.saveAndFlush(t);
         logger.info("交易记录软删除成功: {}", id);
-        return true;
+        return new MutationResult(true, expectedVersion == null ? null : transactionMapper.toDto(saved));
     }
 
     /**
      * 恢复已删除的交易记录（撤销删除）
      */
     @Transactional
-    public boolean restoreTransaction(Long id, Long ledgerId) {
+    public MutationResult restoreTransaction(Long id, Long ledgerId, Long expectedVersion) {
         logger.debug("账本 {} 恢复交易记录: {}", ledgerId, id);
 
         Optional<Transaction> transactionOpt = validateTransactionAccess(id, ledgerId);
         if (transactionOpt.isEmpty()) {
-            return false;
+            return MutationResult.unchanged();
         }
 
         Transaction t = transactionOpt.get();
         if (t.getDeletedAt() == null) {
             logger.warn("交易记录 {} 未被删除，无需恢复", id);
-            return false;
+            return MutationResult.unchanged();
         }
+        checkExpectedVersion(t, expectedVersion);
 
         t.setDeletedAt(null);
-        transactionRepository.save(t);
-        logger.info("交易记录恢复成功: ", id);
-        return true;
+        Transaction saved = transactionRepository.saveAndFlush(t);
+        logger.info("交易记录恢复成功: {}", id);
+        return new MutationResult(true, expectedVersion == null ? null : transactionMapper.toDto(saved));
+    }
+
+    /** 带版本号写入时，先确认用户看到的内容仍是最新版本。 */
+    private void checkExpectedVersion(Transaction transaction, Long expectedVersion) {
+        if (expectedVersion == null) {
+            return;
+        }
+        if (!expectedVersion.equals(transaction.getVersion())) {
+            throw new BusinessException("交易已经变更，请刷新后核对最新内容", "VERSION_CONFLICT");
+        }
     }
 
     /**
@@ -507,13 +549,39 @@ public class TransactionService {
      */
     @Transactional(readOnly = true)
     public PageResponseDto<TransactionDto> queryTransactions(Long ledgerId, String keyword, TransactionType type, LocalDate startDate, LocalDate endDate, List<Long> tagIds, String createdBy, Long categoryId, Long accountId, String merchant, BigDecimal minAmount, BigDecimal maxAmount, Pageable pageable) {
-        logger.debug("查询账本 {} 的交易记录，筛选条件 - 关键词: {}, 类型: {}, 日期范围: {} - {}, 标签: {}, 创建人: {}, 分类: {}, 账户: {}, 商家: {}, 金额: {} - {}",
-                ledgerId, keyword, type, startDate, endDate, tagIds, createdBy, categoryId, accountId, merchant, minAmount, maxAmount);
+        return queryTransactions(ledgerId, keyword, type, startDate, endDate, tagIds, createdBy, categoryId,
+                accountId, merchant, minAmount, maxAmount, pageable, null, false, false);
+    }
+
+    /**
+     * 带回收站、仅收支与全量汇总的交易列表。
+     *
+     * @param status      active（默认）/ deleted（回收站）/ all
+     * @param cashFlowOnly 未指定类型时只返回 INCOME+EXPENSE，排除转账
+     * @param summaries   返回筛选范围内（不只当前页）的笔数与收支合计，以及当前页各日期的整日合计
+     */
+    @Transactional(readOnly = true)
+    public TransactionPageDto queryTransactions(Long ledgerId, String keyword, TransactionType type,
+            LocalDate startDate, LocalDate endDate, List<Long> tagIds, String createdBy, Long categoryId,
+            Long accountId, String merchant, BigDecimal minAmount, BigDecimal maxAmount, Pageable pageable,
+            String status, boolean cashFlowOnly, boolean summaries) {
+        logger.debug("查询账本 {} 的交易记录，筛选条件 - 关键词: {}, 类型: {}, 状态: {}, 仅收支: {}, 日期范围: {} - {}, 标签: {}, 创建人: {}, 分类: {}, 账户: {}, 商家: {}, 金额: {} - {}, 汇总: {}",
+                ledgerId, keyword, type, status, cashFlowOnly, startDate, endDate, tagIds, createdBy,
+                categoryId, accountId, merchant, minAmount, maxAmount, summaries);
+
+        String scope = status == null || status.isBlank() ? "active" : status;
+        if (!"active".equals(scope) && !"deleted".equals(scope) && !"all".equals(scope)) {
+            throw new BusinessException("交易状态须为 active、deleted 或 all");
+        }
+        boolean includeDeleted = "all".equals(scope);
+        boolean onlyDeleted = "deleted".equals(scope);
 
         validateQueryFilters(ledgerId, accountId, minAmount, maxAmount);
+        List<TransactionType> types = type != null ? List.of(type)
+                : cashFlowOnly ? List.of(TransactionType.INCOME, TransactionType.EXPENSE) : null;
         Specification<Transaction> spec = TransactionSpecifications.buildQuery(
-                ledgerId, keyword, type, startDate, endDate, tagIds, createdBy, categoryId,
-                accountId, merchant, minAmount, maxAmount);
+                ledgerId, keyword, types, startDate, endDate, tagIds, createdBy, categoryId,
+                accountId, merchant, minAmount, maxAmount, includeDeleted, onlyDeleted);
 
         // 如果没有指定排序，默认按 ID 降序
         if (!pageable.getSort().isSorted()) {
@@ -522,7 +590,80 @@ public class TransactionService {
         }
 
         Page<Transaction> transactions = transactionRepository.findAll(spec, pageable);
-        return toPageResponse(transactions);
+        List<TransactionDto> content = transactions.getContent().stream()
+                .map(transactionMapper::toDto)
+                .collect(Collectors.toList());
+
+        TransactionPageDto page = new TransactionPageDto(content, transactions.getTotalElements(),
+                transactions.getTotalPages(), transactions.getSize(), transactions.getNumber(),
+                transactions.isFirst(), transactions.isLast());
+        if (!summaries) {
+            return page;
+        }
+
+        Map<String, TransactionTotalsDto> days = new LinkedHashMap<>();
+        for (Transaction transaction : transactions.getContent()) {
+            days.computeIfAbsent(transaction.getTransactionDate().toString(), key -> new TransactionTotalsDto());
+        }
+        TransactionTotalsDto totals = summarizeTransactions(spec, days);
+        int size = transactions.getSize();
+        int totalPages = size > 0 ? (int) ((totals.getCount() + size - 1) / size) : 0;
+        boolean first = transactions.getNumber() == 0;
+        boolean last = totalPages == 0 || transactions.getNumber() >= totalPages - 1;
+        page.setTotalElements(totals.getCount());
+        page.setTotalPages(totalPages);
+        page.setFirst(first);
+        page.setLast(last);
+        page.setTotals(totals);
+        page.setDaySummaries(days);
+        return page;
+    }
+
+    /** 按筛选条件聚合全部匹配行（不受分页限制），page 中出现过的日期分别累计整日合计。 */
+    private TransactionTotalsDto summarizeTransactions(Specification<Transaction> spec,
+                                                       Map<String, TransactionTotalsDto> days) {
+        CriteriaBuilder cb = entityManager.getCriteriaBuilder();
+        CriteriaQuery<Object[]> query = cb.createQuery(Object[].class);
+        Root<Transaction> root = query.from(Transaction.class);
+        Predicate predicate = spec.toPredicate(root, query, cb);
+        query.multiselect(root.get("transactionDate"), root.get("type"),
+                cb.sum(root.get("amount")), cb.count(root));
+        if (predicate != null) {
+            query.where(predicate);
+        }
+        query.groupBy(root.get("transactionDate"), root.get("type"));
+
+        TransactionTotalsDto totals = new TransactionTotalsDto();
+        LocalDate today = AppClock.today();
+        for (Object[] row : entityManager.createQuery(query).getResultList()) {
+            LocalDate date = toLocalDate(row[0]);
+            TransactionType type = toTransactionType(row[1]);
+            BigDecimal amount = toAmount(row[2]);
+            long count = ((Number) row[3]).longValue();
+            boolean future = date != null && date.isAfter(today);
+            totals.add(type, amount, count, future);
+            TransactionTotalsDto day = date == null ? null : days.get(date.toString());
+            if (day != null) {
+                day.add(type, amount, count, future);
+            }
+        }
+        return totals;
+    }
+
+    private static LocalDate toLocalDate(Object value) {
+        if (value instanceof LocalDate date) return date;
+        return value == null ? null : LocalDate.parse(value.toString());
+    }
+
+    private static TransactionType toTransactionType(Object value) {
+        if (value instanceof TransactionType type) return type;
+        return value == null ? null : TransactionType.valueOf(value.toString());
+    }
+
+    private static BigDecimal toAmount(Object value) {
+        if (value instanceof BigDecimal amount) return amount;
+        if (value instanceof Number number) return new BigDecimal(number.toString());
+        return BigDecimal.ZERO;
     }
 
     /** Paginated details matching the exact filters used by structured analysis. */
@@ -743,7 +884,7 @@ public class TransactionService {
      * 更新交易的标签（限定当前账本；角色权限由拦截器保证为 EDITOR 及以上）
      */
     @Transactional
-    public void updateTransactionTags(Long ledgerId, Long transactionId, List<Long> tagIds) {
+    public void updateTransactionTags(Long ledgerId, Long transactionId, List<Long> tagIds, Long expectedVersion) {
         logger.debug("账本 {} 更新交易 {} 的标签", ledgerId, transactionId);
 
         Transaction transaction = transactionRepository.findById(transactionId)
@@ -753,12 +894,13 @@ public class TransactionService {
         if (!ledgerId.equals(transaction.getLedgerId())) {
             throw new ResourceNotFoundException("交易记录不存在: " + transactionId);
         }
+        checkExpectedVersion(transaction, expectedVersion);
 
         // 批量查询所有标签并校验归属（避免N+1查询）
         Set<Tag> tags = tagService.findAllByIdsAndLedger(tagIds, ledgerId);
 
         transaction.setTags(tags);
-        transactionRepository.save(transaction);
+        transactionRepository.saveAndFlush(transaction);
         logger.info("账本 {} 更新交易 {} 的标签成功，共 {} 个标签", ledgerId, transactionId, tags.size());
     }
 
@@ -766,13 +908,44 @@ public class TransactionService {
      * CSV 导入（使用 Apache Commons CSV）。整体保持单事务：任一行失败仅记入错误列表，
      * 成功行照常入库（与既有语义一致）。
      */
-    @Transactional
     public ImportResult importTransactionsFromCSV(Long ledgerId, String username, MultipartFile file) {
-        logger.info("用户 {} 向账本 {} 导入交易记录 CSV", username, ledgerId);
+        return importTransactionsFromCSV(ledgerId, username, file, null);
+    }
+
+    /**
+     * 可重试的 CSV 导入：同一 batchId 再次提交时，只处理上次失败的行走完全一致，
+     * 已成功的行直接跳过；行数、顺序或已成功行内容有变化则拒绝整批
+     * （IMPORT_CONFLICT），避免重复入账。
+     */
+    @Transactional
+    public ImportResult importTransactionsFromCSV(Long ledgerId, String username, MultipartFile file, String batchId) {
+        logger.info("用户 {} 向账本 {} 导入交易记录 CSV{}", username, ledgerId,
+                batchId == null || batchId.isBlank() ? "" : "（批次 " + batchId + "）");
 
         ImportResult result = new ImportResult();
         List<ImportResult.ImportError> errors = new ArrayList<>();
-        int created = 0, updated = 0;
+        int created = 0, updated = 0, skipped = 0;
+        String batch = batchId == null ? "" : batchId.trim().toLowerCase(Locale.ROOT);
+        if (!batch.isEmpty() && !batch.matches("[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")) {
+            throw new BusinessException("导入批次标识必须为UUID");
+        }
+        String receiptKey = batch.isEmpty() ? null : "csv:" + batch;
+        List<String> hashes = new ArrayList<>();
+        boolean retry = false;
+        if (receiptKey != null) {
+            List<String> saved = jdbc.query(
+                    "SELECT response_json FROM transaction_save_receipts "
+                            + "WHERE ledger_id = ? AND username = ? AND client_request_id = ?",
+                    (rs, rowNum) -> rs.getString(1), ledgerId, username, receiptKey);
+            if (!saved.isEmpty() && saved.get(0) != null && !saved.get(0).isBlank()) {
+                retry = true;
+                try {
+                    hashes = new ArrayList<>(Arrays.asList(objectMapper.readValue(saved.get(0), String[].class)));
+                } catch (JsonProcessingException e) {
+                    throw new IllegalStateException("无法读取 CSV 导入批次回执", e);
+                }
+            }
+        }
 
         String content = readCsvContent(file);
 
@@ -799,9 +972,34 @@ public class TransactionService {
             Map<String, Long> accountIdByName = new HashMap<>();
             accountService.getAccountNameMap(ledgerId).forEach((id, name) -> accountIdByName.put(name, id));
 
-            int rowNum = 1; // 从1开始（跳过表头）
+            List<String> headerNames = csvParser.getHeaderNames();
+            int total = 0;
             for (CSVRecord record : csvParser) {
-                rowNum++;
+                total++;
+                int rowNum = total + 1; // CSV 行号（含表头）
+                String hash = null;
+                if (receiptKey != null) {
+                    if (!retry) {
+                        hashes.add(null);
+                    }
+                    if (total > hashes.size()) {
+                        throw importBatchChanged();
+                    }
+                    try {
+                        hash = sha256Hex(objectMapper.writeValueAsString(
+                                List.of(headerNames, record.toList())));
+                    } catch (JsonProcessingException e) {
+                        throw new IllegalStateException("无法计算 CSV 批次行指纹", e);
+                    }
+                    String previous = hashes.get(total - 1);
+                    if (previous != null) {
+                        if (!previous.equals(hash)) {
+                            throw importBatchChanged();
+                        }
+                        skipped++;
+                        continue;
+                    }
+                }
                 try {
                     Transaction transaction = processCSVRecord(
                             ledgerId, username, record, rowNum, categoryIndex, tagCache, accountIdByName);
@@ -813,6 +1011,9 @@ public class TransactionService {
                         transactionRepository.save(transaction);
                         updated++;
                     }
+                    if (receiptKey != null) {
+                        hashes.set(total - 1, hash);
+                    }
 
                 } catch (Exception e) {
                     errors.add(new ImportResult.ImportError(rowNum, "", e.getMessage()));
@@ -820,20 +1021,59 @@ public class TransactionService {
                 }
             }
 
-            result.setTotalRows(rowNum - 1);
+            if (receiptKey != null) {
+                if (hashes.size() != total) {
+                    throw importBatchChanged();
+                }
+                String json;
+                try {
+                    json = objectMapper.writeValueAsString(hashes);
+                } catch (JsonProcessingException e) {
+                    throw new IllegalStateException("无法保存 CSV 导入批次回执", e);
+                }
+                String hash = sha256Hex(json);
+                int changed = jdbc.update("UPDATE transaction_save_receipts "
+                                + "SET request_hash = ?, response_json = ? "
+                                + "WHERE ledger_id = ? AND username = ? AND client_request_id = ?",
+                        hash, json, ledgerId, username, receiptKey);
+                if (changed == 0) {
+                    jdbc.update("INSERT INTO transaction_save_receipts "
+                                    + "(ledger_id, username, client_request_id, request_hash, response_json) "
+                                    + "VALUES (?, ?, ?, ?, ?)",
+                            ledgerId, username, receiptKey, hash, json);
+                }
+            }
+
+            result.setTotalRows(total);
             result.setCreatedCount(created);
             result.setUpdatedCount(updated);
+            result.setSkippedCount(skipped);
             result.setErrorCount(errors.size());
             result.setErrors(errors);
 
-            logger.info("导入完成: 总 {} 行, 新增 {}, 更新 {}, 失败 {}",
-                    result.getTotalRows(), created, updated, errors.size());
+            logger.info("导入完成: 总 {} 行, 新增 {}, 更新 {}, 跳过 {}, 失败 {}",
+                    total, created, updated, skipped, errors.size());
 
             return result;
 
         } catch (IOException e) {
             logger.error("解析CSV文件失败", e);
             throw new BusinessException("解析CSV文件失败: " + e.getMessage());
+        }
+    }
+
+    private BusinessException importBatchChanged() {
+        return new BusinessException(
+                "原批次的行数、顺序或已成功的行有变动，本次未导入。请只修正失败行，或另建批次。",
+                "IMPORT_CONFLICT");
+    }
+
+    private static String sha256Hex(String value) {
+        try {
+            return HexFormat.of().formatHex(
+                    MessageDigest.getInstance("SHA-256").digest(value.getBytes(StandardCharsets.UTF_8)));
+        } catch (NoSuchAlgorithmException impossible) {
+            throw new IllegalStateException("SHA-256 is unavailable", impossible);
         }
     }
 

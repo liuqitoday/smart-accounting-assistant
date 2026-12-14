@@ -2,7 +2,7 @@ import { defineComponent, h, KeepAlive, ref } from 'vue'
 import { DOMWrapper, enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-const api = vi.hoisted(() => ({ list: vi.fn(), create: vi.fn(), rotate: vi.fn(), revoke: vi.fn(), calls: vi.fn() }))
+const api = vi.hoisted(() => ({ status: vi.fn(), list: vi.fn(), create: vi.fn(), rotate: vi.fn(), revoke: vi.fn(), calls: vi.fn() }))
 vi.mock('@/api/mcp', () => ({ mcpApi: api }))
 vi.mock('@/stores/ledger', () => ({ useLedgerStore: () => ({ state: { ledgers: [
   { id: 1, name: '个人', myRole: 'OWNER' }, { id: 2, name: '家庭', myRole: 'VIEWER' }
@@ -28,6 +28,7 @@ enableAutoUnmount(afterEach)
 afterEach(() => { closeModalsForNavigation() })
 beforeEach(() => {
   vi.clearAllMocks()
+  api.status.mockResolvedValue({ enabled: true })
   window.scrollTo = vi.fn()
   Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: vi.fn().mockResolvedValue(undefined) } })
   api.list.mockResolvedValue([connection]); api.create.mockResolvedValue(issued); api.rotate.mockResolvedValue(issued)
@@ -36,6 +37,16 @@ beforeEach(() => {
 const button = (wrapper: ReturnType<typeof mount>, text: string) => wrapper.findAll('button').find(b => b.text() === text)!
 
 describe('MCP connections', () => {
+  it('未开启服务时不展示创建引导，保留已有连接的查看和撤销', async () => {
+    api.status.mockResolvedValueOnce({ enabled: false })
+    const { wrapper } = view()
+    await flushPromises()
+    expect(wrapper.text()).toContain('当前服务器未启用 MCP')
+    expect(wrapper.text()).not.toContain('新建连接')
+    expect(wrapper.text()).toContain('连接详情')
+    expect(wrapper.text()).toContain('撤销连接')
+  })
+
   it('keeps configuration available after closing credentials without recovering the secret', async () => {
     const { wrapper } = view(); await flushPromises()
     await button(wrapper, '更换令牌').trigger('click')

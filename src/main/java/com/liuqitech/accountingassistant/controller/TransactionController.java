@@ -4,9 +4,9 @@ import com.liuqitech.accountingassistant.dto.ApiResponse;
 import com.liuqitech.accountingassistant.dto.ImportResult;
 import com.liuqitech.accountingassistant.dto.ImageTransactionParseResponse;
 import com.liuqitech.accountingassistant.dto.TransactionCapabilities;
-import com.liuqitech.accountingassistant.dto.PageResponseDto;
 import com.liuqitech.accountingassistant.dto.SaveTransactionRequest;
 import com.liuqitech.accountingassistant.dto.TransactionDto;
+import com.liuqitech.accountingassistant.dto.TransactionPageDto;
 import com.liuqitech.accountingassistant.dto.TransactionParseRequest;
 import com.liuqitech.accountingassistant.dto.TransactionParseResponse;
 import com.liuqitech.accountingassistant.dto.UpdateTransactionRequest;
@@ -147,7 +147,7 @@ public class TransactionController {
      * 获取交易记录列表（支持多条件筛选，包括关键词搜索）
      */
     @GetMapping
-    public ApiResponse<PageResponseDto<TransactionDto>> getTransactions(
+    public ApiResponse<TransactionPageDto> getTransactions(
             @PageableDefault(size = 20) Pageable pageable,
             @RequestParam(required = false) String keyword,
             @RequestParam(required = false) String type,
@@ -160,16 +160,20 @@ public class TransactionController {
             @RequestParam(required = false) String merchant,
             @RequestParam(required = false) BigDecimal minAmount,
             @RequestParam(required = false) BigDecimal maxAmount,
+            @RequestParam(required = false) String status,
+            @RequestParam(required = false) String cashFlowOnly,
+            @RequestParam(required = false) String summaries,
             HttpServletRequest request) {
 
         Long ledgerId = LedgerContext.ledgerId(request);
-        logger.debug("获取账本 {} 的交易记录列表: keyword={}, type={}, startDate={}, endDate={}, tagIds={}, createdBy={}, categoryId={}, accountId={}, merchant={}, minAmount={}, maxAmount={}",
-                ledgerId, keyword, type, startDate, endDate, tagIds, createdBy, categoryId, accountId, merchant, minAmount, maxAmount);
+        logger.debug("获取账本 {} 的交易记录列表: keyword={}, type={}, status={}, startDate={}, endDate={}, tagIds={}, createdBy={}, categoryId={}, accountId={}, merchant={}, minAmount={}, maxAmount={}",
+                ledgerId, keyword, type, status, startDate, endDate, tagIds, createdBy, categoryId, accountId, merchant, minAmount, maxAmount);
 
         TransactionType transactionType = parseTransactionType(type);
-        PageResponseDto<TransactionDto> transactions = transactionService.queryTransactions(
+        TransactionPageDto transactions = transactionService.queryTransactions(
                 ledgerId, keyword, transactionType, startDate, endDate, tagIds, createdBy, categoryId,
-                accountId, merchant, minAmount, maxAmount, pageable);
+                accountId, merchant, minAmount, maxAmount, pageable,
+                status, "1".equals(cashFlowOnly), "1".equals(summaries));
 
         return ApiResponse.success(transactions);
     }
@@ -209,34 +213,38 @@ public class TransactionController {
      * 删除交易记录（软删除）
      */
     @DeleteMapping("/{id}")
-    public ApiResponse<Void> deleteTransaction(
+    public ApiResponse<TransactionDto> deleteTransaction(
             @PathVariable Long id,
+            @RequestParam(required = false) Long expectedVersion,
             HttpServletRequest request) {
 
         Long ledgerId = LedgerContext.ledgerId(request);
-        logger.info("账本 {} 删除交易记录: {}", ledgerId, id);
+        logger.info("账本 {} 删除交易记录: {}（期望版本 {}）", ledgerId, id, expectedVersion);
 
-        if (!transactionService.deleteTransaction(id, ledgerId)) {
+        TransactionService.MutationResult result = transactionService.deleteTransaction(id, ledgerId, expectedVersion);
+        if (!result.changed()) {
             throw new ResourceNotFoundException("交易记录不存在或已删除: " + id);
         }
-        return ApiResponse.success(null, "交易记录删除成功");
+        return ApiResponse.success(result.transaction(), "交易记录删除成功");
     }
 
     /**
      * 恢复已删除的交易记录（撤销删除）
      */
     @PostMapping("/{id}/restore")
-    public ApiResponse<Void> restoreTransaction(
+    public ApiResponse<TransactionDto> restoreTransaction(
             @PathVariable Long id,
+            @RequestParam(required = false) Long expectedVersion,
             HttpServletRequest request) {
 
         Long ledgerId = LedgerContext.ledgerId(request);
-        logger.info("账本 {} 恢复交易记录: {}", ledgerId, id);
+        logger.info("账本 {} 恢复交易记录: {}（期望版本 {}）", ledgerId, id, expectedVersion);
 
-        if (!transactionService.restoreTransaction(id, ledgerId)) {
+        TransactionService.MutationResult result = transactionService.restoreTransaction(id, ledgerId, expectedVersion);
+        if (!result.changed()) {
             throw new ResourceNotFoundException("交易记录不存在或未被删除: " + id);
         }
-        return ApiResponse.success(null, "交易记录恢复成功");
+        return ApiResponse.success(result.transaction(), "交易记录恢复成功");
     }
 
     /**
@@ -285,7 +293,7 @@ public class TransactionController {
         Long ledgerId = LedgerContext.ledgerId(request);
         logger.info("账本 {} 更新交易 {} 的标签", ledgerId, id);
 
-        transactionService.updateTransactionTags(ledgerId, id, req.getTagIds());
+        transactionService.updateTransactionTags(ledgerId, id, req.getTagIds(), req.getExpectedVersion());
         return ApiResponse.success(null);
     }
 
@@ -294,10 +302,11 @@ public class TransactionController {
      */
     @PostMapping("/import")
     public ApiResponse<ImportResult> importTransactions(@RequestParam("file") MultipartFile file,
+                                                        @RequestParam(value = "batchId", required = false) String batchId,
                                                         HttpServletRequest request) {
         Long ledgerId = LedgerContext.ledgerId(request);
         String username = LedgerContext.username(request);
-        logger.info("用户 {} 向账本 {} 上传 CSV 导入", username, ledgerId);
+        logger.info("用户 {} 向账本 {} 上传 CSV 导入（批次 {}）", username, ledgerId, batchId);
 
         if (file.isEmpty()) {
             throw new BusinessException("文件不能为空");
@@ -308,7 +317,7 @@ public class TransactionController {
             throw new BusinessException("只支持 CSV 文件");
         }
 
-        ImportResult result = transactionService.importTransactionsFromCSV(ledgerId, username, file);
+        ImportResult result = transactionService.importTransactionsFromCSV(ledgerId, username, file, batchId);
         return ApiResponse.success(result);
     }
 }

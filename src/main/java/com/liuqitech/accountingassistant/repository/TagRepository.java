@@ -57,6 +57,8 @@ public interface TagRepository extends JpaRepository<Tag, Long> {
      */
     @Query("SELECT t.id AS id, t.name AS name FROM Tag t "
          + "WHERE t.system = true OR t.ledgerId = :ledgerId "
-         + "ORDER BY t.system DESC, t.name ASC")
-    List<AnalysisNamedOption> findAnalysisOptions(@Param("ledgerId") Long ledgerId, Pageable pageable);
+         + "ORDER BY CASE WHEN locate(t.name, :question) > 0 THEN 0 ELSE 1 END, t.system DESC, t.name ASC")
+    List<AnalysisNamedOption> findAnalysisOptions(@Param("ledgerId") Long ledgerId,
+                                                  @Param("question") String question,
+                                                  Pageable pageable);
 }

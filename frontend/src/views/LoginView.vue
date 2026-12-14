@@ -9,6 +9,7 @@
         </div>
       </div>
 
+      <p v-if="router.currentRoute.value.query.expired === '1'" class="muted" role="status">登录已过期。重新登录原账号后，待同步账目会继续提交。</p>
       <MessageBanner :message="message.text" :type="message.type" />
 
       <div ref="authTabsRef" class="auth-tabs t-tabs" role="tablist">

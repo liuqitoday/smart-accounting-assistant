@@ -142,6 +142,7 @@ function mapBreakdown(raw: Record<string, unknown>): AnalysisBreakdownResult {
   return {
     ...mapBase(raw),
     kind: 'BREAKDOWN',
+    total: raw.total == null ? undefined : asNumberOrString(raw.total, 0),
     associationShare: Boolean(raw.associationShare),
     rows: rows.filter(isRecord).map(row => ({
       id: typeof row.id === 'number' ? row.id : row.id == null ? null : undefined,

@@ -3,6 +3,7 @@ package com.liuqitech.accountingassistant.integration;
 import com.liuqitech.accountingassistant.dto.CreateRecurringBillRequest;
 import com.liuqitech.accountingassistant.dto.GenerateRecurringBillsResult;
 import com.liuqitech.accountingassistant.dto.RecurringBillDto;
+import com.liuqitech.accountingassistant.dto.UpdateRecurringBillRequest;
 import com.liuqitech.accountingassistant.entity.Account;
 import com.liuqitech.accountingassistant.entity.Category;
 import com.liuqitech.accountingassistant.entity.Ledger;
@@ -28,6 +29,7 @@ import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.TestPropertySource;
 
 import java.math.BigDecimal;
+import java.time.LocalDate;
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -85,6 +87,7 @@ class RecurringGenerationIsolationTest {
                 .doesNotThrowAnyException();
         GenerateRecurringBillsResult result = holder[0];
         assertThat(result.getGeneratedCount()).isEqualTo(1);
+        assertThat(result.getFailedRuleIds()).containsExactly(broken.getId());
 
         // 健康规则的交易在提交后仍存在，坏规则未产生任何行
         List<Transaction> all = transactionRepository.findAll();
@@ -92,6 +95,58 @@ class RecurringGenerationIsolationTest {
         assertThat(all.get(0).getRecurringBillId()).isEqualTo(healthy.getId());
         assertThat(transactionRepository.count()).isEqualTo(1);
         assertThat(broken.getId()).isNotNull();
+    }
+
+    @Test
+    void editingContentPreservesOutstandingNextRunDateAndCatchesUp() {
+        Ledger ledger = ledgerRepository.save(new Ledger("补记测试账本", USERNAME));
+        Long ledgerId = ledger.getId();
+        ledgerMemberRepository.save(new LedgerMember(ledgerId, USERNAME, LedgerRole.OWNER));
+        Category incomeCategory = category("补记收入", TransactionType.INCOME);
+        Long accountId = account(ledgerId, "补记卡").getId();
+
+        LocalDate start = AppClock.today().minusMonths(2).withDayOfMonth(1);
+        RecurringBillDto created = recurringBillService.create(ledgerId, USERNAME,
+                incomeRequest("补记规则", start, 31, accountId, incomeCategory.getId()));
+        assertThat(created.getNextRunDate()).isBeforeOrEqualTo(AppClock.today());
+
+        UpdateRecurringBillRequest update = new UpdateRecurringBillRequest();
+        update.setName("补记规则");
+        update.setAmount(new BigDecimal("100.00"));
+        update.setType(TransactionType.INCOME);
+        update.setDescription("补记收入");
+        update.setFrequency(RecurringFrequency.MONTHLY);
+        update.setDayOfMonth(31);
+        update.setStartDate(start);
+        update.setCategoryId(incomeCategory.getId());
+        update.setAccountId(accountId);
+        update.setNote("新备注");
+        RecurringBillDto updated = recurringBillService.update(ledgerId, created.getId(), update);
+
+        // 只改备注不应跳过此前尚未生成的期次
+        assertThat(updated.getNextRunDate()).isEqualTo(created.getNextRunDate());
+
+        GenerateRecurringBillsResult catchUp = recurringBillService.generateDueForBill(ledgerId, created.getId());
+        assertThat(catchUp.getGeneratedCount()).isGreaterThanOrEqualTo(2);
+        assertThat(recurringBillService.generateDueForBill(ledgerId, created.getId()).getGeneratedCount()).isZero();
+        assertThat(transactionRepository.findAll())
+                .allSatisfy(tx -> assertThat(tx.getTransactionDate()).isBeforeOrEqualTo(AppClock.today()))
+                .allSatisfy(tx -> assertThat(tx.getNote()).isEqualTo("新备注"));
+    }
+
+    private CreateRecurringBillRequest incomeRequest(String name, LocalDate start, int dayOfMonth,
+                                                     Long accountId, Long categoryId) {
+        CreateRecurringBillRequest req = new CreateRecurringBillRequest();
+        req.setName(name);
+        req.setAmount(new BigDecimal("100.00"));
+        req.setType(TransactionType.INCOME);
+        req.setDescription("补记收入");
+        req.setFrequency(RecurringFrequency.MONTHLY);
+        req.setDayOfMonth(dayOfMonth);
+        req.setStartDate(start);
+        req.setCategoryId(categoryId);
+        req.setAccountId(accountId);
+        return req;
     }
 
     private CreateRecurringBillRequest dueTransferRequest(Long from, Long to) {

@@ -1,15 +1,16 @@
 import { flushPromises, mount } from '@vue/test-utils'
 import { describe, expect, it, vi } from 'vitest'
 import ResultCard from './ResultCard.vue'
-import type { AnalysisAggregateResult, AnalysisBreakdownResult, AnalysisQueryResult, AnalysisUnknownResult } from '@/types'
+import type { AnalysisAggregateResult, AnalysisBreakdownResult, AnalysisQueryResult, AnalysisTrendResult, AnalysisUnknownResult } from '@/types'
 
-const charts = vi.hoisted(() => ({ options: vi.fn(), active: vi.fn(), hit: vi.fn() }))
+const charts = vi.hoisted(() => ({ data: vi.fn(), options: vi.fn(), active: vi.fn(), hit: vi.fn() }))
 vi.mock('chart.js', () => {
   class Chart {
     static register(): void {}
     data: { labels: string[]; datasets: { data: number[] }[] }
     constructor(_canvas: HTMLCanvasElement, configuration: { options: unknown; data: Chart['data'] }) {
       this.data = configuration.data
+      charts.data(configuration.data)
       charts.options(configuration.options)
     }
     destroy(): void {}
@@ -36,6 +37,39 @@ vi.mock('chart.js', () => {
 const period = { current: { start: '2026-08-01', end: '2026-08-25' } }
 
 describe('ResultCard', () => {
+  it('趋势图和读屏文案对笔数、均值、总额使用同一指标', async () => {
+    const card: AnalysisTrendResult = {
+      kind: 'TREND', title: '趋势', metric: 'COUNT', unit: 'COUNT', transactionType: 'EXPENSE',
+      period, filters: {}, warnings: [], points: [{ period: '8月', count: 2, income: 0, expense: 50, value: 2 }]
+    }
+    const wrapper = mount(ResultCard, { props: { card } })
+    const datasets = () => charts.data.mock.calls.at(-1)![0].datasets
+    expect(datasets()).toMatchObject([{ label: '支出笔数', data: [2] }])
+    expect(wrapper.get('canvas').attributes('aria-label')).toContain('支出笔数 2 笔')
+    expect(charts.options.mock.calls.at(-1)![0].scales.y.ticks.callback(2)).toBe('2 笔')
+    await wrapper.setProps({ card: { ...card, metric: 'AVG', unit: 'CNY', points: [{ ...card.points[0], value: 25 }] } })
+    expect(datasets()).toMatchObject([{ label: '支出笔均金额', data: [25] }])
+    expect(wrapper.get('canvas').attributes('aria-label')).toContain('¥25.00')
+    const sum: AnalysisTrendResult = { ...card, metric: 'SUM', unit: 'CNY', points: [{ ...card.points[0], value: 50 }] }
+    await wrapper.setProps({ card: sum })
+    expect(datasets()).toMatchObject([{ label: '支出总额', data: [50] }])
+    await wrapper.setProps({ card: { ...sum, transactionType: null } })
+    expect(datasets()).toMatchObject([{ label: '收入', data: [0] }, { label: '支出', data: [50] }])
+  })
+
+  it('分类只列前几项时补上其余总额，笔均金额不画占比图', async () => {
+    const card: AnalysisBreakdownResult = {
+      kind: 'BREAKDOWN', title: '分类', metric: 'SUM', unit: 'CNY', transactionType: 'EXPENSE',
+      period, filters: {}, warnings: [], associationShare: false, total: '100.01',
+      rows: [{ label: '交通', value: 60, percentage: 60, count: 1 }]
+    }
+    const wrapper = mount(ResultCard, { props: { card } })
+    expect(wrapper.text()).toContain('其余合计¥40.01')
+    await wrapper.setProps({ card: { ...card, metric: 'AVG' } })
+    expect(wrapper.find('canvas').exists()).toBe(false)
+    expect(wrapper.text()).toContain('笔均 ¥60.00')
+  })
+
   it('shows 标签关联占比 for V2 breakdown association share', () => {
     const card: AnalysisBreakdownResult = {
       kind: 'BREAKDOWN',

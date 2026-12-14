@@ -49,7 +49,7 @@ router.beforeEach(async (to, from) => {
   await auth.initialize()
 
   if (!to.meta.public && !auth.isAuthenticated.value) {
-    return { name: 'login' }
+    return { name: 'login', query: auth.state.expired ? { expired: '1' } : undefined }
   }
   if (to.name === 'login' && auth.isAuthenticated.value) {
     return { name: 'dashboard' }

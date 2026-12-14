@@ -2,8 +2,9 @@
   <TransitionGroup tag="div" class="flow-list" :css="false" @enter="enterMutation" @leave="leaveMutation">
     <section v-for="group in groups" :key="group.date" class="flow-group" :data-row-motion="group.items.length === 1 ? motionFor(group.items[0].id) : undefined">
       <header class="flow-day">
-        <span>{{ group.label }}</span>
-        <span class="flow-day-sums">
+        <span>{{ group.label }}<span v-if="group.date > currentDate" class="pending-label"> · 待发生</span></span>
+        <span v-if="group.expense || group.income" class="flow-day-sums">
+          <small>{{ group.summary ? '当日匹配' : '本页小计' }}</small>
           <span v-if="group.expense > 0">支 {{ formatPlainMoney(group.expense) }}</span>
           <span v-if="group.income > 0" class="positive">收 {{ formatPlainMoney(group.income) }}</span>
         </span>
@@ -13,7 +14,7 @@
         <article v-for="item in group.items" :key="item.id" class="flow-item" :data-transaction-id="item.id" :data-row-motion="motionFor(item.id)" :data-row-edited="item.id === editedRowId ? '' : undefined">
           <span class="cat-icon" :style="{ background: visual(item).bg }">{{ visual(item).icon }}</span>
           <div class="flow-main">
-            <div class="flow-title">{{ item.description }}</div>
+            <button class="flow-title" type="button" @click="$emit('detail', item)">{{ item.description }}</button>
             <div class="flow-sub">
               <span>{{ categoryText(item) }}</span>
               <span v-if="item.parsedMerchant">· {{ item.parsedMerchant }}</span>
@@ -29,7 +30,8 @@
               <template v-if="item.type === 'TRANSFER'">⇄ {{ formatPlainMoney(item.amount) }}</template>
               <template v-else>{{ formatSignedPlainMoney(item.amount, item.type) }}</template>
             </span>
-            <div v-if="showActions" class="flow-actions">
+            <button v-if="showActions && item.deletedAt" class="button secondary compact" type="button" :disabled="!canEdit" @click="$emit('restore', item)">恢复</button>
+            <div v-else-if="showActions" class="flow-actions">
               <button v-if="item.type !== 'TRANSFER'" class="icon-button" type="button" aria-label="编辑" :disabled="!canEdit" @click="$emit('edit', item)">
                 <Pencil />
               </button>
@@ -49,7 +51,7 @@ import { computed } from 'vue'
 import { Pencil, Trash2 } from 'lucide-vue-next'
 import type { Transaction } from '@/types'
 import { categoryVisual, type CategoryVisual } from '@/utils/categoryIcon'
-import { formatPlainMoney, formatSignedPlainMoney, toNumber } from '@/utils/format'
+import { formatPlainMoney, formatSignedPlainMoney, today, toNumber } from '@/utils/format'
 
 interface DayGroup {
   date: string
@@ -57,11 +59,13 @@ interface DayGroup {
   income: number
   expense: number
   items: Transaction[]
+  summary?: boolean
 }
 
 const props = withDefaults(
   defineProps<{
     transactions: Transaction[]
+    daySummaries?: Record<string, { income: number | string; expense: number | string }>
     showActions?: boolean
     canEdit?: boolean
     rowMotion?: { id: number; kind: 'remove' | 'restore' } | null
@@ -74,11 +78,14 @@ const props = withDefaults(
 )
 
 defineEmits<{
+  detail: [transaction: Transaction]
+  restore: [transaction: Transaction]
   edit: [transaction: Transaction]
   remove: [transaction: Transaction]
 }>()
 
 const weekdays = ['周日', '周一', '周二', '周三', '周四', '周五', '周六']
+const currentDate = computed(() => props.transactions.length ? today() : '')
 
 const groups = computed<DayGroup[]>(() => {
   const result: DayGroup[] = []
@@ -92,7 +99,12 @@ const groups = computed<DayGroup[]>(() => {
       result.push(group)
     }
     group.items.push(item)
-    if (item.type === 'INCOME') {
+    const summary = props.daySummaries?.[date]
+    if (summary) {
+      group.income = toNumber(summary.income)
+      group.expense = toNumber(summary.expense)
+      group.summary = true
+    } else if (item.type === 'INCOME') {
       group.income += toNumber(item.amount)
     } else if (item.type === 'EXPENSE') {
       group.expense += toNumber(item.amount)
@@ -107,7 +119,7 @@ function dayLabel(date: string): string {
   const target = new Date(`${date}T00:00:00`)
   if (Number.isNaN(target.getTime())) return date
 
-  const now = new Date()
+  const now = new Date(`${currentDate.value}T00:00:00`)
   const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime()
   const diffDays = Math.round((startOfToday - target.getTime()) / 86400000)
 
@@ -171,6 +183,11 @@ function animateMutation(element: HTMLElement, kind: 'remove' | 'restore', done:
 .flow-amount.transfer {
   color: var(--color-muted, #95876f);
 }
+
+.flow-day-sums small { font-family: var(--font-sans); font-size: 12px; font-weight: 500; }
+.flow-title { display: block; max-width: 100%; padding: 0; border: none; background: none; color: inherit; text-align: left; }
+.flow-title:hover { text-decoration: underline; }
+.pending-label { color: var(--color-primary-text); }
 
 .flow-item[data-row-edited] {
   position: relative;

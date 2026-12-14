@@ -8,6 +8,7 @@ import { useLedgerStore } from '@/stores/ledger'
 const state = reactive({
   initialized: false,
   authenticated: false,
+  expired: false,
   username: '',
   offlineSession: false,
 })
@@ -26,12 +27,12 @@ export function useAuthStore() {
         setAuthenticated(result.username)
       } else {
         // 服务器明确返回 401（getOptional 解包为 null）：会话确定失效。
-        forceLogout()
+        forceLogout(true)
       }
     } catch (error) {
       if (generation !== sessionGeneration) return
       if (error instanceof ApiError && error.status && error.status < 500) {
-        forceLogout()
+        forceLogout(true)
       } else {
         const saved = storedSession()
         if (saved) {
@@ -80,10 +81,11 @@ export function useAuthStore() {
   }
 
   /** 仅清理本地登录状态，不调服务端接口（用于 session 失效时强制登出）。 */
-  function forceLogout(): void {
+  function forceLogout(keepDrafts = false): void {
     sessionGeneration += 1
     initialization = null
-    clearSession()
+    state.expired = keepDrafts && (state.authenticated || !!storedSession())
+    clearSession(keepDrafts)
     useLedgerStore().reset()
     state.authenticated = false
     state.username = ''
@@ -98,6 +100,7 @@ export function useAuthStore() {
       useLedgerStore().reset()
     }
     state.authenticated = true
+    state.expired = false
     state.username = username
     state.offlineSession = false
     rememberSession(username)

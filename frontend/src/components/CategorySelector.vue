@@ -42,6 +42,7 @@
       :inert="isOpen ? undefined : true"
     >
       <div class="cs-search">
+        <div v-if="contextLabel" class="cs-context" :title="contextLabel">{{ contextLabel }}</div>
         <input
           ref="searchInput"
           v-model="searchQuery"
@@ -120,6 +121,7 @@ const props = withDefaults(
     emptyLabel?: string
     placeholder?: string
     searchPlaceholder?: string
+    contextLabel?: string
     disabled?: boolean
     inputId?: string
   }>(),
@@ -458,7 +460,7 @@ function clearMotionTimers(): void {
   width: 100%;
   min-height: 42px;
   padding: 11px 12px;
-  border: 1px solid var(--color-border);
+  border: 1px solid #9c8b70;
   border-radius: var(--radius-sm);
   background: #fffefb;
   color: var(--color-text);
@@ -559,10 +561,19 @@ function clearMotionTimers(): void {
   border-bottom: 1px solid var(--color-border-soft);
 }
 
+.cs-context {
+  margin-bottom: 6px;
+  font-size: 13px;
+  font-weight: 650;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 .cs-search-input {
   width: 100%;
   padding: 8px 12px;
-  border: 1px solid var(--color-border);
+  border: 1px solid #9c8b70;
   border-radius: var(--radius-sm);
   background: var(--color-surface-soft);
   color: var(--color-text);
@@ -581,7 +592,7 @@ function clearMotionTimers(): void {
 
 .cs-search-input::placeholder {
   /* 与全局 .input::placeholder 同档（styles.css），保证浅底上的可读性 */
-  color: #9d8c69;
+  color: var(--color-muted);
 }
 
 .cs-options {

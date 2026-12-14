@@ -87,12 +87,50 @@ public interface TransactionRepository extends JpaRepository<Transaction, Long>,
     List<Object[]> sumAmountByAccountAndType(@Param("ledgerId") Long ledgerId);
 
     /**
+     * 同 {@link #sumAmountByAccountAndType}，但只统计交易日不晚于今天的分组，
+     * 用于区分「当前余额」与计入待发生交易的「预计余额」。
+     * 返回行：[accountId, type, sumAmount, count]
+     */
+    @Query("SELECT t.accountId, t.type, COALESCE(SUM(t.amount), 0), COUNT(t) FROM Transaction t " +
+            "WHERE t.ledgerId = :ledgerId AND t.accountId IS NOT NULL AND t.deletedAt IS NULL " +
+            "AND t.transactionDate <= :today GROUP BY t.accountId, t.type")
+    List<Object[]> sumAmountByAccountAndTypeOnOrBefore(@Param("ledgerId") Long ledgerId,
+                                                       @Param("today") LocalDate today);
+
+    /**
+     * 账本内各账户「作为转入方」、且交易日不晚于今天的转账合计与笔数。返回行：[counterAccountId, sumAmount, count]
+     */
+    @Query("SELECT t.counterAccountId, COALESCE(SUM(t.amount), 0), COUNT(t) FROM Transaction t " +
+            "WHERE t.ledgerId = :ledgerId AND t.type = 'TRANSFER' AND t.counterAccountId IS NOT NULL " +
+            "AND t.deletedAt IS NULL AND t.transactionDate <= :today GROUP BY t.counterAccountId")
+    List<Object[]> sumTransferInByAccountOnOrBefore(@Param("ledgerId") Long ledgerId,
+                                                    @Param("today") LocalDate today);
+
+    /**
      * 统计单个账户按类型的收支合计与笔数（单账户余额计算，排除软删除）。
      * 返回行：[type, sumAmount, count]
      */
     @Query("SELECT t.type, COALESCE(SUM(t.amount), 0), COUNT(t) FROM Transaction t " +
             "WHERE t.accountId = :accountId AND t.deletedAt IS NULL GROUP BY t.type")
     List<Object[]> sumAmountByAccountGroupByType(@Param("accountId") Long accountId);
+
+    /**
+     * 单个账户截止今天（含）按类型的收支合计与笔数。返回行：[type, sumAmount, count]
+     */
+    @Query("SELECT t.type, COALESCE(SUM(t.amount), 0), COUNT(t) FROM Transaction t " +
+            "WHERE t.accountId = :accountId AND t.deletedAt IS NULL AND t.transactionDate <= :today " +
+            "GROUP BY t.type")
+    List<Object[]> sumAmountByAccountGroupByTypeOnOrBefore(@Param("accountId") Long accountId,
+                                                           @Param("today") LocalDate today);
+
+    /**
+     * 单个账户作为转入方、截止今天（含）的转账合计与笔数。返回行：[sumAmount, count]
+     */
+    @Query("SELECT COALESCE(SUM(t.amount), 0), COUNT(t) FROM Transaction t " +
+            "WHERE t.counterAccountId = :accountId AND t.type = 'TRANSFER' AND t.deletedAt IS NULL " +
+            "AND t.transactionDate <= :today")
+    List<Object[]> sumTransferInByAccountSingleOnOrBefore(@Param("accountId") Long accountId,
+                                                          @Param("today") LocalDate today);
 
     /**
      * 统计关联指定账户的交易笔数（删除账户前的引用校验，排除软删除）

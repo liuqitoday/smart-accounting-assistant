@@ -64,6 +64,7 @@ public class ImageTransactionService {
     private final AccountRepository accountRepository;
     private final boolean multimodalEnabled;
     private final String configuredAiModelName;
+    private final boolean aiConfigured;
     private final ObjectMapper modelObjectMapper = new ObjectMapper().findAndRegisterModules()
             .disable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES)
             .enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS);
@@ -73,18 +74,21 @@ public class ImageTransactionService {
                                    CategoryCorrectionService categoryCorrectionService,
                                    AccountRepository accountRepository,
                                    @Value("${app.ai.multimodal-enabled:false}") boolean multimodalEnabled,
-                                   @Value("${spring.ai.openai.chat.options.model:gpt-3.5-turbo}") String configuredAiModelName) {
+                                   @Value("${spring.ai.openai.chat.options.model:gpt-3.5-turbo}") String configuredAiModelName,
+                                   @Value("${spring.ai.openai.api-key:}") String apiKey) {
         this.chatClient = ChatClient.builder(chatModel).build();
         this.categoryService = categoryService;
         this.categoryCorrectionService = categoryCorrectionService;
         this.accountRepository = accountRepository;
+        this.aiConfigured = apiKey != null && !apiKey.isBlank();
         this.multimodalEnabled = multimodalEnabled;
         this.configuredAiModelName = configuredAiModelName;
     }
 
     public TransactionCapabilities capabilities() {
-        return new TransactionCapabilities(multimodalEnabled, MAX_IMAGE_SIZE_BYTES,
-                SUPPORTED_IMAGE_TYPES, MAX_TRANSACTIONS_PER_IMAGE);
+        // 未配置密钥时文字与截图入口都不可用，避免用户提交后才看到失败。
+        return new TransactionCapabilities(aiConfigured, aiConfigured && multimodalEnabled,
+                MAX_IMAGE_SIZE_BYTES, SUPPORTED_IMAGE_TYPES, MAX_TRANSACTIONS_PER_IMAGE);
     }
 
     /** Check the feature flag and file before consuming a model-call quota. */

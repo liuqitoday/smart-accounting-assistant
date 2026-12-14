@@ -69,7 +69,7 @@ Promise<{ queued: boolean; transaction?: TransactionParseResponse }> {
     remove(owner, id)
     return { queued: false, transaction }
   } catch (error) {
-    if (networkFailure(error)) return { queued: true }
+    if (networkFailure(error) || (error instanceof ApiError && error.status === 401)) return { queued: true }
     remove(owner, id)
     throw error
   }

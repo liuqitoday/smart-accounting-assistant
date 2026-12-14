@@ -86,7 +86,8 @@ public class SchemaIndexInitializer implements CommandLineRunner {
         // Fail startup if this table cannot be created: accepting unsafe retries is not a fallback.
         jdbc.execute("CREATE TABLE IF NOT EXISTS transaction_save_receipts ("
                 + "ledger_id BIGINT NOT NULL, username VARCHAR(50) NOT NULL, "
-                + "client_request_id VARCHAR(36) NOT NULL, request_hash VARCHAR(64) NOT NULL, "
+                // CSV 批次回执使用 "csv:" + UUID 前缀，长度 40，故留出 64 位。
+                + "client_request_id VARCHAR(64) NOT NULL, request_hash VARCHAR(64) NOT NULL, "
                 + "response_json TEXT NOT NULL, created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP, "
                 + "PRIMARY KEY (ledger_id, username, client_request_id))");
     }

@@ -135,6 +135,7 @@
             <div>
               <span class="pane-kicker">{{ editingId ? '编辑' : '新建' }}</span>
               <h3>{{ editingId ? '调整规则内容' : '创建周期规则' }}</h3>
+              <p v-if="editingId" class="muted-text">待补记的账单会使用新金额和描述。修改起始日或生成日会重新排期，请先补记。</p>
             </div>
             <span class="form-mode">{{ transactionTypeLabel(form.type) }}</span>
           </div>
@@ -488,14 +489,15 @@ async function generateDueForRule(id: number): Promise<void> {
 }
 
 function showGenerateResult(result: GenerateRecurringBillsResult): void {
-  if (result.truncated) {
-    showInfo(
-      result.generatedCount > 0
-        ? `已生成 ${result.generatedCount} 笔交易，还有到期账单未处理。`
-        : '还有到期账单未处理。'
-    )
+  const summary = `已生成 ${result.generatedCount} 笔，跳过 ${result.skippedCount} 笔。`
+  const remaining = result.truncated ? `还有 ${result.truncatedRuleCount} 条规则待补记。` : ''
+  if (result.failedRuleCount) {
+    const names = result.failedRuleIds?.map(id => rules.value.find(rule => rule.id === id)?.name ?? `#${id}`).join('、')
+    show('error', `${summary}${result.failedRuleCount} 条规则失败${names ? `：${names}` : ''}。请核对后单独重试。${remaining}`)
+  } else if (result.truncated) {
+    showInfo(summary + remaining)
   } else if (result.generatedCount > 0) {
-    showSuccess(`已生成 ${result.generatedCount} 笔交易。`)
+    showSuccess(summary)
   } else if (result.skippedCount > 0) {
     showInfo('到期交易已存在，没有重复生成。')
   } else {

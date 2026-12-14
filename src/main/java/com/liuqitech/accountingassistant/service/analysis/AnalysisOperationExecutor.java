@@ -288,6 +288,7 @@ public class AnalysisOperationExecutor {
             filters(query),
             List.of(),
             values.rows(),
+            metric(query) == AnalysisMetric.AVG ? null : scale(fact.denominator()),
             values.associationShare());
     }
 

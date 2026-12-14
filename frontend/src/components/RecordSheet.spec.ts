@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { useRecording } from '@/stores/recording'
 import RecordSheet from './RecordSheet.vue'
 
-vi.mock('@/stores/ledger', () => ({ useLedgerStore: () => ({ canEdit: { value: true } }) }))
+vi.mock('@/stores/ledger', () => ({ useLedgerStore: () => ({ state: {}, canEdit: { value: true } }) }))
 
 enableAutoUnmount(afterEach)
 beforeEach(() => {

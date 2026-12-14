@@ -10,7 +10,9 @@ public class GenerateRecurringBillsResult {
     private int skippedCount;
     private int truncatedRuleCount;
     private boolean truncated;
+    private int failedRuleCount;
     private final List<Long> generatedTransactionIds = new ArrayList<>();
+    private final List<Long> failedRuleIds = new ArrayList<>();
 
     public int getProcessedRuleCount() {
         return processedRuleCount;
@@ -53,8 +55,27 @@ public class GenerateRecurringBillsResult {
         this.truncated = truncated;
     }
 
+    public int getFailedRuleCount() {
+        return failedRuleCount;
+    }
+
+    public void setFailedRuleCount(int failedRuleCount) {
+        this.failedRuleCount = failedRuleCount;
+    }
+
     public List<Long> getGeneratedTransactionIds() {
         return generatedTransactionIds;
+    }
+
+    public List<Long> getFailedRuleIds() {
+        return failedRuleIds;
+    }
+
+    public void addFailedRule(Long ruleId) {
+        failedRuleCount++;
+        if (ruleId != null) {
+            failedRuleIds.add(ruleId);
+        }
     }
 
     public void addProcessedRule() {
@@ -81,6 +102,8 @@ public class GenerateRecurringBillsResult {
         this.skippedCount += other.skippedCount;
         this.truncatedRuleCount += other.truncatedRuleCount;
         this.truncated = this.truncated || other.truncated;
+        this.failedRuleCount += other.failedRuleCount;
         this.generatedTransactionIds.addAll(other.generatedTransactionIds);
+        this.failedRuleIds.addAll(other.failedRuleIds);
     }
 }

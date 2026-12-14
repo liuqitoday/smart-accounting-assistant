@@ -9,6 +9,10 @@
     </PageHeader>
 
     <MessageBanner :message="banner.text" :type="banner.type" @dismissed="clearBanner" />
+    <div v-if="!analysisEnabled" class="message info" role="status">
+      尚未配置 AI 服务，可查看历史对话或使用收支统计。
+      <RouterLink class="button secondary compact" :to="{ name: 'statistics' }">查看统计</RouterLink>
+    </div>
 
     <div class="analysis-container">
       <div v-if="historyError" class="history-error" role="alert"><span>聊天记录加载失败，已有对话和草稿已保留。</span><button class="button ghost compact" type="button" @click="loadFirstPage">重试加载</button></div>
@@ -17,7 +21,7 @@
         <SkeletonBlock style="height: 100px; width: 85%" />
       </div>
       <!-- 空状态 -->
-      <div v-if="showEmptyState" class="empty-state">
+      <div v-if="showEmptyState && analysisEnabled" class="empty-state">
         <p class="empty-greeting">有什么想问的？试试这些：</p>
         <div class="example-chips">
           <button
@@ -67,7 +71,7 @@
       </div>
 
       <!-- 输入框固定底部 -->
-      <div class="input-bar">
+      <div v-if="analysisEnabled" class="input-bar">
         <div class="input-bar-inner">
           <textarea
             v-model="input"
@@ -106,7 +110,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onActivated, onBeforeUnmount, onDeactivated, ref } from 'vue'
 import { useRouter } from 'vue-router'
-import { analysisApi } from '@/api'
+import { analysisApi, transactionsApi } from '@/api'
 import { ApiError } from '@/api/http'
 import SkeletonBlock from '@/components/SkeletonBlock.vue'
 import { useDataRefresh } from '@/composables/useDataRefresh'
@@ -124,6 +128,7 @@ const PAGE_SIZE = 20
 const FOLLOW_DISTANCE = 70
 
 const router = useRouter()
+const analysisEnabled = ref(true)
 const messages = ref<AnalysisMessage[]>([])
 const messageFlow = ref<HTMLElement | null>(null)
 const arrivingReplyId = ref<number | null>(null)
@@ -171,7 +176,8 @@ const canRetry = computed(() => {
 })
 
 useDataRefresh(async () => {
-  if (!historyLoaded && !loadingHistory.value) await loadFirstPage()
+  const history = !historyLoaded && !loadingHistory.value ? loadFirstPage() : undefined
+  await Promise.allSettled([history, transactionsApi.capabilities().then(result => { analysisEnabled.value = result.textParsingEnabled !== false })])
 })
 onActivated(() => { active = true })
 onDeactivated(() => {
@@ -270,7 +276,7 @@ function retryLast(): void {
 }
 
 function askQuestion(question: string): void {
-  if (loading.value || clearing.value) return
+  if (!analysisEnabled.value || loading.value || clearing.value) return
   lastQuestion.value = question
   updateChat(() => {
     if (input.value.trim() === question) clearDraft()

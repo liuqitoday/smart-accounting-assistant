@@ -4,7 +4,7 @@ import com.liuqitech.accountingassistant.dto.ApiResponse;
 import com.liuqitech.accountingassistant.dto.CreateTransferRequest;
 import com.liuqitech.accountingassistant.dto.TransactionDto;
 import com.liuqitech.accountingassistant.interceptor.LedgerContext;
-import com.liuqitech.accountingassistant.service.TransferService;
+import com.liuqitech.accountingassistant.service.TransactionSaveService;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import org.slf4j.Logger;
@@ -20,10 +20,10 @@ public class TransferController {
 
     private static final Logger logger = LoggerFactory.getLogger(TransferController.class);
 
-    private final TransferService transferService;
+    private final TransactionSaveService transactionSaveService;
 
-    public TransferController(TransferService transferService) {
-        this.transferService = transferService;
+    public TransferController(TransactionSaveService transactionSaveService) {
+        this.transactionSaveService = transactionSaveService;
     }
 
     /**
@@ -35,7 +35,7 @@ public class TransferController {
         Long ledgerId = LedgerContext.ledgerId(httpRequest);
         String username = LedgerContext.username(httpRequest);
         logger.info("账本 {} 创建转账请求: {} -> {}", ledgerId, request.getFromAccountId(), request.getToAccountId());
-        TransactionDto saved = transferService.createTransfer(ledgerId, username, request);
+        TransactionDto saved = transactionSaveService.saveTransfer(request, ledgerId, username);
         return ApiResponse.success(saved, "转账成功");
     }
 }

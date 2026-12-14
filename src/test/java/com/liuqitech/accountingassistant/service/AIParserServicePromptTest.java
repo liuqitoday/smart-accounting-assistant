@@ -10,6 +10,7 @@ import com.liuqitech.accountingassistant.mapper.TransactionMapper;
 import com.liuqitech.accountingassistant.repository.AccountRepository;
 import com.liuqitech.accountingassistant.repository.TransactionRepository;
 import com.liuqitech.accountingassistant.util.AppClock;
+import jakarta.persistence.EntityManager;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -22,6 +23,7 @@ import org.springframework.ai.chat.model.ChatModel;
 import org.springframework.ai.chat.model.ChatResponse;
 import org.springframework.ai.chat.model.Generation;
 import org.springframework.ai.chat.prompt.Prompt;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
@@ -120,7 +122,8 @@ class AIParserServicePromptTest {
         when(categories.getFullCategoryTreeText()).thenReturn("分类树");
         TransactionService transactionService = new TransactionService(transactions, parser, categories, corrections,
                 mock(TagService.class), mock(AccountService.class), mock(AccountRepository.class),
-                mock(TransactionMapper.class), new TransactionTemplate(manager), "test-model");
+                mock(TransactionMapper.class), new TransactionTemplate(manager),
+                mock(EntityManager.class), mock(JdbcTemplate.class), new ObjectMapper(), "test-model");
 
         BusinessException preview = assertThrows(BusinessException.class,
                 () -> transactionService.parseTransactionOnly(new TransactionParseRequest("2026年2月30日午餐28元"), 1L));

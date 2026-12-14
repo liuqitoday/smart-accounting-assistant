@@ -44,9 +44,12 @@ public interface AccountRepository extends JpaRepository<Account, Long> {
 
     /**
      * 分析 prompt 用的轻量账户选项（id+name，不计算余额）。
+     * 问题文本里提到的账户名排在前面，避免候选被数量上限截掉。
      */
     @Query("SELECT a.id AS id, a.name AS name FROM Account a "
-         + "WHERE a.ledgerId = :ledgerId ORDER BY a.active DESC, a.id ASC")
+         + "WHERE a.ledgerId = :ledgerId "
+         + "ORDER BY CASE WHEN locate(a.name, :question) > 0 THEN 0 ELSE 1 END, a.active DESC, a.id ASC")
     List<AnalysisNamedOption> findAnalysisOptionsByLedgerId(@Param("ledgerId") Long ledgerId,
+                                                            @Param("question") String question,
                                                             Pageable pageable);
 }

@@ -2,6 +2,7 @@ import { enableAutoUnmount, flushPromises, mount, VueWrapper } from '@vue/test-u
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { defineComponent, h, KeepAlive, reactive, ref } from 'vue'
 import { ApiError } from '@/api/http'
+import { transactionsApi } from '@/api'
 import ResultCard from '@/components/analysis/ResultCard.vue'
 import type { AnalysisMessage, PageResponse, Transaction } from '@/types'
 
@@ -18,6 +19,7 @@ vi.mock('@/api', () => ({
     clearMessages: vi.fn(),
   },
   transactionsApi: {
+    capabilities: vi.fn().mockResolvedValue({ textParsingEnabled: true }),
     list: (...args: unknown[]) => list(...args),
     get: vi.fn(),
     update: vi.fn(),
@@ -155,6 +157,7 @@ describe('AnalysisView', () => {
     const wrapper = mount(AnalysisView, {
       global: {
         stubs: {
+          RouterLink: { template: '<a><slot /></a>' },
           AppShell: { template: '<div><slot /></div>' },
           PageHeader: { template: '<div><slot name="actions" /></div>' },
           MessageBanner: { template: '<div />' },
@@ -217,6 +220,15 @@ describe('AnalysisView', () => {
     expect(wrapper.find('.reply-arrival').exists()).toBe(false)
     expect(chat).toHaveBeenCalledTimes(1)
     expect(messages).toHaveBeenCalledTimes(1)
+  })
+
+  it('未配置 AI 时可查看历史，不展示不可用的提问框', async () => {
+    vi.mocked(transactionsApi.capabilities).mockResolvedValueOnce({ textParsingEnabled: false, imageParsingEnabled: false, maxImageSizeBytes: 0, supportedImageTypes: [], maxTransactionsPerImage: 0 })
+    messages.mockResolvedValueOnce({ ...emptyMessages(), content: [userMessage('历史提问')] })
+    const wrapper = await mountAnalysis()
+    expect(wrapper.text()).toContain('历史提问')
+    expect(wrapper.text()).toContain('查看统计')
+    expect(wrapper.find('.question-input').exists()).toBe(false)
   })
 
   it('optimistically shows the question and exposes server follow-ups', async () => {

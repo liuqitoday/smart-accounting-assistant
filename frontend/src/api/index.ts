@@ -23,6 +23,7 @@ import type {
   Transaction,
   TransactionCapabilities,
   TransactionFilters,
+  TransactionPage,
   TransactionParseResponse,
   TransactionType,
   UpdateTransactionRequest,
@@ -110,7 +111,7 @@ export const transactionsApi = {
       : { headers: { 'X-Ledger-Id': String(ledgerId) } })
   },
   list(filters: TransactionFilters = {}) {
-    return get<PageResponse<Transaction>>('/api/transactions', filters as Record<string, unknown>)
+    return get<TransactionPage>('/api/transactions', { ...filters, summaries: 1 })
   },
   get(id: number) {
     return get<Transaction>(`/api/transactions/${id}`, undefined, { force: true })
@@ -118,22 +119,23 @@ export const transactionsApi = {
   update(id: number, payload: UpdateTransactionRequest) {
     return put<Transaction>(`/api/transactions/${id}`, payload)
   },
-  delete(id: number) {
-    return del<void>(`/api/transactions/${id}`)
+  delete(id: number, expectedVersion: number) {
+    return del<Transaction>(`/api/transactions/${id}?expectedVersion=${expectedVersion}`)
   },
-  restore(id: number) {
-    return post<void>(`/api/transactions/${id}/restore`)
+  restore(id: number, expectedVersion: number) {
+    return post<Transaction>(`/api/transactions/${id}/restore?expectedVersion=${expectedVersion}`)
   },
-  updateTags(id: number, tagIds: number[]) {
-    return post<void>(`/api/transactions/${id}/tags`, { tagIds })
+  updateTags(id: number, tagIds: number[], expectedVersion: number) {
+    return post<void>(`/api/transactions/${id}/tags`, { tagIds, expectedVersion })
   },
   async export(filters: TransactionFilters = {}) {
     const response = await rawFetch(`/api/transactions/export${queryString(filters as Record<string, unknown>)}`)
     return response.blob()
   },
-  import(file: File) {
+  import(file: File, batchId?: string) {
     const data = new FormData()
     data.append('file', file)
+    if (batchId) data.append('batchId', batchId)
     return post<ImportResult>('/api/transactions/import', data)
   }
 }
@@ -228,13 +230,15 @@ export const tagsApi = {
 
 export const transfersApi = {
   create(payload: {
+    clientRequestId: string
     fromAccountId: number
     toAccountId: number
     amount: number | string
     transferDate?: string
     note?: string | null
-  }) {
-    return post<Transaction>('/api/transfers', payload)
+  }, ledgerId?: number) {
+    const init = ledgerId == null ? {} : { headers: { 'X-Ledger-Id': String(ledgerId) } }
+    return post<Transaction>('/api/transfers', payload, init)
   }
 }
 

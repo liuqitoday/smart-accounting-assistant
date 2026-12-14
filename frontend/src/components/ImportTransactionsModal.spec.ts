@@ -1,13 +1,15 @@
-import { describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import ImportTransactionsModal from './ImportTransactionsModal.vue'
 import { transactionsApi } from '@/api'
 import { ApiError } from '@/api/http'
+import { useConfirmHost } from '@/composables/useConfirm'
 
 const importResult = {
   totalRows: 12,
   createdCount: 9,
   updatedCount: 2,
+  skippedCount: 0,
   errorCount: 1,
   errors: [{ row: 7, field: '分类', message: '不存在' }]
 }
@@ -27,6 +29,8 @@ async function chooseFile(wrapper: ReturnType<typeof mountModal>): Promise<void>
 }
 
 describe('ImportTransactionsModal', () => {
+  beforeEach(() => localStorage.clear())
+
   it('未选择文件时不能提交', async () => {
     const spy = vi.spyOn(transactionsApi, 'import')
     const wrapper = mountModal()
@@ -49,6 +53,29 @@ describe('ImportTransactionsModal', () => {
     expect(wrapper.text()).toContain('第 7 行：分类 不存在')
     expect(wrapper.emitted('imported')).toHaveLength(1)
     wrapper.unmount()
+    spy.mockRestore()
+  })
+
+  it('重开页面重试沿用批次，明确确认新批次后才换号', async () => {
+    const spy = vi.spyOn(transactionsApi, 'import').mockResolvedValue(importResult)
+    const first = mountModal()
+    await chooseFile(first)
+    await first.findAll('button').find(item => item.text() === '开始导入')!.trigger('click')
+    await flushPromises()
+    first.unmount()
+    const second = mountModal()
+    await chooseFile(second)
+    await second.findAll('button').find(item => item.text() === '重试原批次')!.trigger('click')
+    await flushPromises()
+    expect(spy.mock.calls[1][1]).toEqual(spy.mock.calls[0][1])
+    await second.findAll('button').find(item => item.text() === '开始新批次')!.trigger('click')
+    useConfirmHost().settle(true)
+    await flushPromises()
+    await chooseFile(second)
+    await second.findAll('button').find(item => item.text() === '开始导入')!.trigger('click')
+    await flushPromises()
+    expect(spy.mock.calls[2][1]).not.toEqual(spy.mock.calls[0][1])
+    second.unmount()
     spy.mockRestore()
   })
 

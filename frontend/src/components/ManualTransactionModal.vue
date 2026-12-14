@@ -19,20 +19,21 @@
       >
         <fieldset class="manual-fields" :disabled="saving || !canEdit">
         <div class="form-field">
-          <label for="manual-amount">金额</label>
-          <input id="manual-amount" ref="amountInput" inputmode="decimal" v-model="form.amount" class="input num" type="number" step="0.01" min="0.01" required />
+          <label :for="`${prefix}-amount`">金额</label>
+          <input :id="`${prefix}-amount`" ref="amountInput" inputmode="decimal" v-model="form.amount" class="input num" type="number" step="0.01" min="0.01" required />
         </div>
         <div class="form-field">
-          <label for="manual-type">类型</label>
-          <select id="manual-type" v-model="form.type" class="select" @change="onTypeChange">
+          <label :for="`${prefix}-type`">类型</label>
+          <select :id="`${prefix}-type`" v-model="form.type" class="select" @change="onTypeChange">
             <option value="EXPENSE">支出</option>
             <option value="INCOME">收入</option>
-            <option value="TRANSFER">转账</option>
+            <option v-if="!source" value="TRANSFER">转账</option>
           </select>
         </div>
         <div class="form-field" :class="{ full: isTransfer }">
-          <label for="manual-date">日期</label>
-          <input id="manual-date" v-model="form.transactionDate" class="input" type="date" required />
+          <label :for="`${prefix}-date`">日期</label>
+          <input :id="`${prefix}-date`" v-model="form.transactionDate" class="input" type="date" required />
+          <small v-if="form.transactionDate > today()" class="muted-text">提前记录的交易只影响预计余额，到交易日才计入当前余额。</small>
         </div>
 
         <!-- 转账：转出 / 转入账户 -->
@@ -65,8 +66,8 @@
         <!-- 收入 / 支出：分类、账户、商户、描述、标签 -->
         <template v-else>
           <div class="form-field">
-            <label for="manual-account">账户</label>
-            <select id="manual-account" v-model="form.accountId" class="select" @change="draft.accountInitialized = true">
+            <label :for="`${prefix}-account`">账户</label>
+            <select :id="`${prefix}-account`" v-model="form.accountId" class="select" @change="draft.accountInitialized = true">
               <option value="">未指定账户</option>
               <option v-for="account in activeAccounts" :key="account.id" :value="account.id">
                 {{ account.icon || defaultAccountIcon(account.type) }} {{ account.name }}
@@ -74,11 +75,12 @@
             </select>
           </div>
           <div class="form-field full">
-            <label for="manual-category">分类</label>
+            <label :for="`${prefix}-category`">分类</label>
             <CategorySelector
-              input-id="manual-category"
+              :input-id="`${prefix}-category`"
               v-model="form.categoryId"
               :categories="flatCategories"
+              :context-label="categoryContext"
               :allow-empty="false"
               placeholder="请选择分类"
               search-placeholder="搜索分类名称或父级..."
@@ -86,25 +88,25 @@
             <p v-if="!flatCategories.length" class="muted-text">该类型暂无分类</p>
           </div>
           <div class="form-field full">
-            <label for="manual-description">描述</label>
-            <input id="manual-description" v-model.trim="form.description" class="input" placeholder="可选，默认使用分类名称" />
+            <label :for="`${prefix}-description`">描述</label>
+            <input :id="`${prefix}-description`" v-model.trim="form.description" class="input" placeholder="可选，默认使用分类名称" />
           </div>
         </template>
         <div class="t-acc full" :data-open="String(draft.moreOpen)">
-          <button class="t-acc-head manual-more" type="button" :aria-expanded="draft.moreOpen" aria-controls="manual-extras"
+          <button class="t-acc-head manual-more" type="button" :aria-expanded="draft.moreOpen" :aria-controls="`${prefix}-extras`"
             @click="draft.moreOpen = !draft.moreOpen">
             <span>补充信息</span><span class="manual-more-hint">{{ extraCount ? `已填 ${extraCount} 项` : isTransfer ? '备注' : '商户、备注、标签' }}</span><ChevronDown class="t-acc-chevron" />
           </button>
-          <div id="manual-extras" class="t-acc-panel" :aria-hidden="!draft.moreOpen" :inert="draft.moreOpen ? undefined : true">
+          <div :id="`${prefix}-extras`" class="t-acc-panel" :aria-hidden="!draft.moreOpen" :inert="draft.moreOpen ? undefined : true">
             <div class="t-acc-panel-inner"><div class="form-grid record-form manual-extras">
               <template v-if="!isTransfer">
-                <div class="form-field"><label for="manual-merchant">商户</label><input id="manual-merchant" v-model.trim="form.parsedMerchant" class="input" placeholder="可选" /></div>
-                <div class="form-field"><label for="manual-related-user">相关人员</label><input id="manual-related-user" v-model.trim="form.relatedUser" class="input" placeholder="可选" /></div>
+                <div class="form-field"><label :for="`${prefix}-merchant`">商户</label><input :id="`${prefix}-merchant`" v-model.trim="form.parsedMerchant" class="input" placeholder="可选" /></div>
+                <div class="form-field"><label :for="`${prefix}-related-user`">相关人员</label><input :id="`${prefix}-related-user`" v-model.trim="form.relatedUser" class="input" placeholder="可选" /></div>
               </template>
-              <div class="form-field full"><label for="manual-note">备注</label><textarea id="manual-note" v-model.trim="form.note" class="textarea" placeholder="可选" /></div>
+              <div class="form-field full"><label :for="`${prefix}-note`">备注</label><textarea :id="`${prefix}-note`" v-model.trim="form.note" class="textarea" placeholder="可选" /></div>
               <div v-if="!isTransfer" class="form-field full">
-                <span id="manual-tags-label" class="field-label">标签</span>
-                <TagSelector labelledby="manual-tags-label" :tags="tags" :selected-ids="draft.tagIds" @update:selected-ids="draft.tagIds = $event" />
+                <span :id="`${prefix}-tags-label`" class="field-label">标签</span>
+                <TagSelector :labelledby="`${prefix}-tags-label`" :tags="tags" :selected-ids="draft.tagIds" @update:selected-ids="draft.tagIds = $event" />
               </div>
             </div></div>
           </div>
@@ -134,16 +136,17 @@ import { identifySubmission, type SubmissionIdentity } from '@/utils/submission'
 import CategorySelector from '@/components/CategorySelector.vue'
 import TagSelector from '@/components/TagSelector.vue'
 import UiModal from '@/components/UiModal.vue'
-import type { AccountOption, Category, SaveTransactionRequest, Tag, TransactionType } from '@/types'
+import type { AccountOption, Category, SaveTransactionRequest, Tag, Transaction, TransactionType } from '@/types'
 import { resolveDefaultAccountId } from '@/utils/account'
 import { flattenCategories } from '@/utils/category'
 import { cssMs } from '@/utils/css'
-import { defaultAccountIcon, today, toNumber } from '@/utils/format'
+import { defaultAccountIcon, formatMoney, today, toNumber, transactionTypeLabel } from '@/utils/format'
 
 const props = defineProps<{
   modelValue: boolean
   accounts: AccountOption[]
   embedded?: boolean
+  repeat?: Transaction
   tags: Tag[]
 }>()
 
@@ -156,13 +159,18 @@ const emit = defineEmits<{
 const ledger = useLedgerStore()
 const ledgerId = ledger.state.activeLedger?.id
 const { online } = useConnectivity()
-const { draft, clear } = useDraft('manual-transaction', {
+const source = props.repeat
+const prefix = source ? 'repeat' : 'manual'
+const { draft, clear } = useDraft(source ? null : 'manual-transaction', {
   form: {
-    amount: '', type: 'EXPENSE' as TransactionType, transactionDate: today(),
-    categoryId: '' as number | '', accountId: '' as number | '', fromAccountId: '' as number | '', toAccountId: '' as number | '',
-    parsedMerchant: '', relatedUser: '', description: '', note: ''
+    amount: source ? String(source.amount) : '', type: (source?.type ?? 'EXPENSE') as TransactionType, transactionDate: today(),
+    categoryId: (source?.categoryId ?? '') as number | '',
+    accountId: (props.accounts.find(account => account.id === source?.accountId && account.active)?.id ?? '') as number | '',
+    fromAccountId: '' as number | '', toAccountId: '' as number | '',
+    parsedMerchant: '', relatedUser: '', description: source?.description || '', note: ''
   },
-  tagIds: [] as number[], moreOpen: false, accountInitialized: false,
+  tagIds: [] as number[],
+  moreOpen: false, accountInitialized: !!source,
   submission: { fingerprint: '', key: '' } as SubmissionIdentity
 })
 const form = computed(() => draft.value.form)
@@ -184,6 +192,22 @@ const extraCount = computed(() => (isTransfer.value
 ).filter(Boolean).length)
 const flatCategories = computed(() => flattenCategories(categories.value))
 const activeAccounts = computed(() => props.accounts.filter(account => account.active))
+const categoryContext = computed(() => {
+  const current = form.value
+  const account = activeAccounts.value.find(option => option.id === current.accountId)
+  const date = current.transactionDate === today() ? '今天' : current.transactionDate
+  return [transactionTypeLabel(current.type), current.amount ? formatMoney(current.amount) : '', date, account?.name].filter(Boolean).join(' · ')
+})
+
+function prefillDescription(text: string): boolean {
+  const current = form.value
+  if (current.type !== 'EXPENSE' || current.amount || current.categoryId || current.description || extraCount.value ||
+    current.transactionDate !== today() || current.accountId !== (resolveDefaultAccountId(props.accounts) ?? '')) return false
+  current.description = Array.from(text).slice(0, 2000).join('')
+  return true
+}
+
+defineExpose({ prefillDescription })
 
 watch(
   () => props.modelValue,
@@ -291,15 +315,16 @@ async function submitTransfer(): Promise<void> {
   saving.value = true
   clearFormError()
   try {
-    await transfersApi.create({
+    const request = identifySubmission({
       fromAccountId: Number(form.value.fromAccountId),
       toAccountId: Number(form.value.toAccountId),
       amount: form.value.amount,
       transferDate: form.value.transactionDate,
       note: form.value.note || null
-    })
-    clear()
+    }, draft.value.submission)
+    await transfersApi.create(request, ledgerId)
     if (ledger.state.activeLedger?.id === ledgerId) {
+      clear()
       emit('update:modelValue', false)
       emit('saved', { queued: false })
     }

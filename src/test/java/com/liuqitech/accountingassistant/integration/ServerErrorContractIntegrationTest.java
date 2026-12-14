@@ -21,6 +21,7 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.transaction.annotation.Transactional;
 
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -73,7 +74,8 @@ class ServerErrorContractIntegrationTest {
     @Test
     void unexpectedServiceErrorReturns500WithApiResponseBody() throws Exception {
         when(transactionService.queryTransactions(
-                any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any()))
+                any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(),
+                any(), anyBoolean(), anyBoolean()))
                 .thenThrow(new RuntimeException("模拟服务故障"));
 
         mockMvc.perform(get("/api/transactions")

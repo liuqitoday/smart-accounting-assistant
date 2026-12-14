@@ -99,10 +99,16 @@ public class AnalysisPromptBuilder {
      * AI① 轻量选项片段：账户/标签/分类均有数量上限，不加载消息 payload。
      */
     public PlannerOptions buildOptions(Long ledgerId) {
+        return buildOptions(ledgerId, "");
+    }
+
+    /** 与旧调用兼容；同时把用户问题里提到的选项排到候选列表前面。 */
+    public PlannerOptions buildOptions(Long ledgerId, String question) {
+        String text = question == null ? "" : question;
         return new PlannerOptions(
-            optionGroup(accountRepository.findAnalysisOptionsByLedgerId(ledgerId, PageRequest.of(0, MAX_ACCOUNTS + 1)), MAX_ACCOUNTS),
-            optionGroup(tagRepository.findAnalysisOptions(ledgerId, PageRequest.of(0, MAX_TAGS + 1)), MAX_TAGS),
-            optionGroup(categoryRepository.findAnalysisOptions(PageRequest.of(0, MAX_CATEGORIES + 1)), MAX_CATEGORIES));
+            optionGroup(accountRepository.findAnalysisOptionsByLedgerId(ledgerId, text, PageRequest.of(0, MAX_ACCOUNTS + 1)), MAX_ACCOUNTS),
+            optionGroup(tagRepository.findAnalysisOptions(ledgerId, text, PageRequest.of(0, MAX_TAGS + 1)), MAX_TAGS),
+            optionGroup(categoryRepository.findAnalysisOptions(text, PageRequest.of(0, MAX_CATEGORIES + 1)), MAX_CATEGORIES));
     }
 
     private static OptionGroup optionGroup(List<AnalysisNamedOption> options, int limit) {

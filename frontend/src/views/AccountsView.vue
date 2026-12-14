@@ -1,6 +1,6 @@
 <template>
   <div class="view-page">
-    <PageHeader title="账户管理" subtitle="管理当前账本下共享的现金、银行卡、网络支付和投资账户。">
+    <PageHeader title="账户管理">
       <template #actions>
         <button class="button" type="button" :disabled="!ledger.canEdit.value" @click="openCreate">
           <Plus />
@@ -12,19 +12,10 @@
     <MessageBanner :message="message.text" :type="message.type" @dismissed="clear" />
 
     <section class="section-stack">
-      <div class="grid cols-3">
-        <div class="card stat-card">
-          <span class="stat-label">账户数量</span>
-          <span class="stat-value">{{ accounts.length }}</span>
-        </div>
-        <div class="card stat-card">
-          <span class="stat-label">当前总余额</span>
-          <span class="stat-value" :class="totalBalance >= 0 ? 'positive' : 'negative'">{{ formatMoney(totalBalance) }}</span>
-        </div>
-        <div class="card stat-card">
-          <span class="stat-label">启用账户</span>
-          <span class="stat-value">{{ activeCount }}</span>
-        </div>
+      <div v-if="accounts.length" class="card account-summary">
+        <div class="summary-head"><span>当前总余额</span><span>{{ activeCount }} 个启用 · 共 {{ accounts.length }} 个账户</span></div>
+        <strong class="stat-value num" :class="totalBalance >= 0 ? 'positive' : 'negative'">{{ formatMoney(totalBalance) }}</strong>
+        <span v-if="accounts.some(hasProjection)" class="muted-text">含待发生交易的预计余额 <strong class="num">{{ formatMoney(projectedBalance) }}</strong></span>
       </div>
 
       <div v-if="loading" class="loading-state">
@@ -42,15 +33,16 @@
                 {{ account.name }}
                 <span v-if="account.default" class="badge neutral default-badge">默认</span>
               </h2>
-              <p>{{ accountTypeLabel(account.type) }}</p>
+              <p>{{ accountTypeLabel(account.type) }}{{ account.active ? '' : ' · 已停用' }}</p>
             </div>
           </div>
           <div class="account-balance" :class="toNumber(account.currentBalance) >= 0 ? 'positive' : 'negative'">
             {{ formatMoney(account.currentBalance) }}
+            <small v-if="hasProjection(account)">预计 {{ formatMoney(account.projectedBalance) }}</small>
           </div>
           <div class="account-meta">
             <span>期初 {{ formatMoney(account.initialBalance) }}</span>
-            <span>{{ account.transactionCount }} 笔交易</span>
+            <RouterLink :to="{ name: 'transactions', query: { accountId: String(account.id) } }" :aria-label="`查看${account.name}的交易明细`">{{ account.transactionCount }} 笔交易 <ChevronRight :size="15" aria-hidden="true" /></RouterLink>
           </div>
           <div class="row-actions">
             <button
@@ -84,21 +76,20 @@
               {{ account.active ? '停用' : '启用' }}
             </button>
             <button
-              class="button danger compact"
+              v-if="!account.transactionCount"
+              class="button ghost compact remove-account"
               type="button"
-              :disabled="!ledger.canEdit.value || account.transactionCount > 0 || togglingId === account.id"
-              :title="account.transactionCount > 0 ? '有交易记录的账户不能删除' : undefined"
+              :disabled="!ledger.canEdit.value || togglingId === account.id"
               @click="remove(account)"
             >
               删除
             </button>
           </div>
-          <p v-if="account.transactionCount > 0" class="delete-hint">有交易记录的账户不能删除</p>
         </article>
       </div>
     </section>
 
-    <UiModal v-model="modalOpen" :title="editingId ? '编辑账户' : '新建账户'">
+    <UiModal v-model="modalOpen" :title="editingId ? '编辑账户' : '新建账户'" :subtitle="ledger.state.activeLedger?.name">
       <form class="form-grid" @submit.prevent="save">
         <div class="form-field">
           <label for="account-name">账户名称</label>
@@ -139,7 +130,7 @@
 
 <script setup lang="ts">
 import { computed, reactive, ref } from 'vue'
-import { Plus } from 'lucide-vue-next'
+import { ChevronRight, Plus } from 'lucide-vue-next'
 import { accountsApi } from '@/api'
 import ColorSwatches from '@/components/ColorSwatches.vue'
 import MessageBanner from '@/components/MessageBanner.vue'
@@ -169,7 +160,16 @@ const { message, showSuccess, showError, clear } = useMessage()
 const { message: modalMessage, showError: showModalError, clear: clearModalMessage } = useMessage()
 const { confirm } = useConfirm()
 
-const totalBalance = computed(() => accounts.value.reduce((sum, account) => sum + toNumber(account.currentBalance), 0))
+function hasProjection(account: Account): boolean {
+  return account.projectedBalance != null && toNumber(account.projectedBalance) !== toNumber(account.currentBalance)
+}
+
+function sumBalances(field: 'currentBalance' | 'projectedBalance'): number {
+  return accounts.value.reduce((sum, account) => sum + Math.round(toNumber(account[field] ?? account.currentBalance) * 100), 0) / 100
+}
+
+const totalBalance = computed(() => sumBalances('currentBalance'))
+const projectedBalance = computed(() => sumBalances('projectedBalance'))
 const activeCount = computed(() => accounts.value.filter(account => account.active).length)
 
 const {
@@ -205,15 +205,17 @@ function openEdit(account: Account): void {
 }
 
 async function save(): Promise<void> {
+  if (saving.value || !ledger.canEdit.value) return
+  const target = ledger.state.activeLedger?.name
   saving.value = true
   clearModalMessage()
   try {
     if (editingId.value) {
       await accountsApi.update(editingId.value, form)
-      showSuccess('账户已更新。')
+      showSuccess(`已在「${target}」更新账户「${form.name}」。`)
     } else {
       await accountsApi.create(form)
-      showSuccess('账户已创建。')
+      showSuccess(`已在「${target}」创建账户「${form.name}」。`)
     }
     modalOpen.value = false
     await loadAccounts()
@@ -264,13 +266,28 @@ async function remove(account: Account): Promise<void> {
 </script>
 
 <style scoped>
+.account-summary { display: grid; gap: 10px; }
+.summary-head { display: flex; flex-wrap: wrap; gap: 6px; justify-content: space-between; color: var(--color-muted); font-size: 14px; }
+.account-summary .num, .account-balance, .account-head h2 { overflow-wrap: anywhere; }
+.account-balance small { display: block; margin-top: 5px; font-size: 14px; color: var(--color-muted); }
+.account-meta a { display: inline-flex; align-items: center; min-height: 44px; margin-block: -10px; color: var(--color-primary-text); }
+.button.remove-account { color: var(--color-danger-text); }
+.view-page :deep(.page-header) { flex-direction: row; align-items: center; flex-wrap: wrap; gap: 8px; }
+.view-page :deep(.page-actions) { width: auto; }
+@media (max-width: 820px) {
+  .account-card .row-actions { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
+  .account-card .row-actions:has(.remove-account) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .account-card .row-actions .button { min-height: 44px; padding-inline: 4px; }
+}
 .account-card {
   display: grid;
+  grid-template-rows: auto 1fr auto auto;
+  min-width: 0;
   gap: var(--space-md);
 }
 
 .account-card.disabled {
-  opacity: 0.62;
+  background: var(--color-surface-soft);
 }
 
 .account-head {
@@ -311,6 +328,8 @@ async function remove(account: Account): Promise<void> {
 
 .account-meta {
   display: flex;
+  flex-wrap: wrap;
+  align-items: center;
   justify-content: space-between;
   gap: var(--space-md);
   color: var(--color-muted);
@@ -318,9 +337,4 @@ async function remove(account: Account): Promise<void> {
   font-weight: 700;
 }
 
-.delete-hint {
-  margin: calc(-1 * var(--space-sm)) 0 0;
-  color: var(--color-muted);
-  font-size: 12px;
-}
 </style>

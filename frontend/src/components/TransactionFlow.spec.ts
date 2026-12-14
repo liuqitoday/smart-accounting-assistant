@@ -27,6 +27,13 @@ afterEach(() => {
 })
 
 describe('TransactionFlow localized motion', () => {
+  it('uses server totals across pages and labels them as filtered full-day totals', async () => {
+    const flow = mountFlow()
+    await flow.setProps({ transactions: [transaction(3)], daySummaries: { '2026-11-10': { income: 0, expense: 21 } } })
+    expect(flow.get('.flow-day-sums').text()).toContain('当日匹配')
+    expect(flow.get('.flow-day-sums').text()).toContain('21.00')
+  })
+
   it('marks only the edited article, not its group, without replacing the row element', async () => {
     const flow = mountFlow()
     const row = flow.get('[data-transaction-id="1"]').element

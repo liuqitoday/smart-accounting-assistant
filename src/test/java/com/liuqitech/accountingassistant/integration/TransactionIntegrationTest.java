@@ -16,6 +16,7 @@ import com.liuqitech.accountingassistant.repository.LedgerMemberRepository;
 import com.liuqitech.accountingassistant.repository.LedgerRepository;
 import com.liuqitech.accountingassistant.repository.TransactionRepository;
 import com.liuqitech.accountingassistant.repository.UserRepository;
+import com.liuqitech.accountingassistant.util.AppClock;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -32,9 +33,11 @@ import org.springframework.transaction.annotation.Transactional;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.util.Map;
+import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -71,6 +74,10 @@ class TransactionIntegrationTest {
     private LedgerMemberRepository ledgerMemberRepository;
     @Autowired
     private AccountRepository accountRepository;
+    @Autowired
+    private com.liuqitech.accountingassistant.service.CategoryService categoryService;
+    @Autowired
+    private jakarta.persistence.EntityManager entityManager;
 
     private Long ledgerId;
     private Category expenseCategory;
@@ -261,6 +268,219 @@ class TransactionIntegrationTest {
                         .param("maxAmount", "50.00"))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.success").value(false));
+    }
+
+    @Test
+    void accountListSeparatesCurrentAndProjectedBalances() throws Exception {
+        Account account = account("预计余额账户");
+        account.setInitialBalance(new BigDecimal("100.00"));
+        accountRepository.saveAndFlush(account);
+        LocalDate today = AppClock.today();
+        seededDatedTransaction("今日支出", TransactionType.EXPENSE, "20.00", account.getId(), today, expenseCategory);
+        seededDatedTransaction("未来支出", TransactionType.EXPENSE, "30.00", account.getId(), today.plusDays(1), expenseCategory);
+
+        String body = mockMvc.perform(get("/api/accounts").header("X-Ledger-Id", ledgerId))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+        com.fasterxml.jackson.databind.JsonNode row = null;
+        for (com.fasterxml.jackson.databind.JsonNode candidate : objectMapper.readTree(body).path("data")) {
+            if (candidate.path("id").asLong() == account.getId()) {
+                row = candidate;
+                break;
+            }
+        }
+        assertThat(row).isNotNull();
+        assertThat(row.path("currentBalance").decimalValue()).isEqualByComparingTo("80.00");
+        assertThat(row.path("projectedBalance").decimalValue()).isEqualByComparingTo("50.00");
+    }
+
+    @Test
+    void listSummariesCoverWholeFilterAndKeepTransfersOutOfIncomeExpense() throws Exception {
+        Account account = account("汇总账户");
+        Account counter = account("汇总转入");
+        LocalDate today = AppClock.today();
+        seededDatedTransaction("今日收入", TransactionType.INCOME, "100.00", account.getId(), today, incomeCategory);
+        seededDatedTransaction("今日支出", TransactionType.EXPENSE, "20.00", account.getId(), today, expenseCategory);
+        seededDatedTransaction("昨日支出", TransactionType.EXPENSE, "30.00", account.getId(), today.minusDays(1), expenseCategory);
+        seededDatedTransaction("明日支出", TransactionType.EXPENSE, "5.00", account.getId(), today.plusDays(1), expenseCategory);
+        Transaction transfer = seededDatedTransaction("转账", TransactionType.TRANSFER, "50.00",
+                account.getId(), today, transferCategory);
+        transfer.setCounterAccountId(counter.getId());
+        transactionRepository.saveAndFlush(transfer);
+
+        mockMvc.perform(get("/api/transactions")
+                        .header("X-Ledger-Id", ledgerId)
+                        .param("summaries", "1"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.totalElements").value(5))
+                .andExpect(jsonPath("$.data.totals.count").value(5))
+                .andExpect(jsonPath("$.data.totals.income").value(100.0))
+                // 转账 50 不计入收入/支出，但计入笔数
+                .andExpect(jsonPath("$.data.totals.expense").value(55.0))
+                .andExpect(jsonPath("$.data.totals.future").value(1))
+                .andExpect(jsonPath("$.data.daySummaries['" + today + "'].income").value(100.0))
+                .andExpect(jsonPath("$.data.daySummaries['" + today + "'].expense").value(20.0));
+
+        mockMvc.perform(get("/api/transactions")
+                        .header("X-Ledger-Id", ledgerId)
+                        .param("cashFlowOnly", "1")
+                        .param("summaries", "1"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.totalElements").value(4))
+                .andExpect(jsonPath("$.data.totals.count").value(4))
+                .andExpect(jsonPath("$.data.totals.income").value(100.0))
+                .andExpect(jsonPath("$.data.totals.expense").value(55.0));
+    }
+
+    @Test
+    void trashScopeListsOnlySoftDeletedRows() throws Exception {
+        Transaction transaction = seededTransaction("待删除", "待删除", "12.00", account("回收站账户").getId());
+
+        mockMvc.perform(delete("/api/transactions/{id}", transaction.getId())
+                        .with(csrf())
+                        .header("X-Ledger-Id", ledgerId))
+                .andExpect(status().isOk());
+
+        mockMvc.perform(get("/api/transactions").header("X-Ledger-Id", ledgerId))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.totalElements").value(0));
+
+        mockMvc.perform(get("/api/transactions")
+                        .header("X-Ledger-Id", ledgerId)
+                        .param("status", "deleted"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.totalElements").value(1))
+                .andExpect(jsonPath("$.data.content[0].id").value(transaction.getId()));
+    }
+
+    @Test
+    void versionedMutationsAdvanceVersionAndRejectStaleWrites() throws Exception {
+        Transaction transaction = seededTransaction("版本测试", "版本测试", "12.00", account("版本账户").getId());
+        long initial = transaction.getVersion();
+
+        Map<String, Object> update = Map.of(
+                "amount", "45.00",
+                "type", "EXPENSE",
+                "description", "版本测试已更新",
+                "transactionDate", "2026-08-10",
+                "categoryId", expenseCategory.getId(),
+                "expectedVersion", initial);
+        String response = mockMvc.perform(put("/api/transactions/{id}", transaction.getId())
+                        .with(csrf())
+                        .header("X-Ledger-Id", ledgerId)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(update)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.amount").value(45.0))
+                .andReturn().getResponse().getContentAsString();
+        long updated = objectMapper.readTree(response).path("data").path("version").asLong();
+        assertThat(updated).isGreaterThan(initial);
+
+        mockMvc.perform(put("/api/transactions/{id}", transaction.getId())
+                        .with(csrf())
+                        .header("X-Ledger-Id", ledgerId)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(update)))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.errorCode").value("VERSION_CONFLICT"));
+
+        mockMvc.perform(post("/api/transactions/{id}/tags", transaction.getId())
+                        .with(csrf())
+                        .header("X-Ledger-Id", ledgerId)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of(
+                                "tagIds", java.util.List.of(), "expectedVersion", initial))))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.errorCode").value("VERSION_CONFLICT"));
+
+        String deletedBody = mockMvc.perform(delete("/api/transactions/{id}", transaction.getId())
+                        .with(csrf())
+                        .header("X-Ledger-Id", ledgerId)
+                        .param("expectedVersion", String.valueOf(updated)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.deletedAt").isNotEmpty())
+                .andReturn().getResponse().getContentAsString();
+        long deleted = objectMapper.readTree(deletedBody).path("data").path("version").asLong();
+        assertThat(deleted).isGreaterThan(updated);
+
+        mockMvc.perform(post("/api/transactions/{id}/restore", transaction.getId())
+                        .with(csrf())
+                        .header("X-Ledger-Id", ledgerId)
+                        .param("expectedVersion", String.valueOf(updated)))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.errorCode").value("VERSION_CONFLICT"));
+
+        mockMvc.perform(post("/api/transactions/{id}/restore", transaction.getId())
+                        .with(csrf())
+                        .header("X-Ledger-Id", ledgerId)
+                        .param("expectedVersion", String.valueOf(deleted)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.deletedAt").value(org.hamcrest.Matchers.nullValue()));
+    }
+
+    @Test
+    void csvBatchRetrySkipsSuccessfulRowsAndRejectsChangedOnes() throws Exception {
+        Category parent = category("导入父分类", TransactionType.EXPENSE);
+        Category child = new Category();
+        child.setName("导入餐饮");
+        child.setLevel(2);
+        child.setType(TransactionType.EXPENSE);
+        child.setParent(parent);
+        categoryRepository.saveAndFlush(child);
+        // 同一持久化上下文里新建的 parent 的 children 仍是空已初始化集合，join fetch 不会回填；
+        // 清空后让导入流程从数据库重新加载分类树。
+        entityManager.clear();
+
+        assertThat(categoryService.buildCategoryNameIndex()
+                .find("导入父分类", "导入餐饮", TransactionType.EXPENSE)).isNotNull();
+
+        String batch = UUID.randomUUID().toString();
+        String header = "ID,交易日期,类型,金额,描述,原始文本,创建人,分类,父分类\n";
+        String first = header
+                + ",2026-11-20,EXPENSE,20,午餐,午餐," + USERNAME + ",导入餐饮,导入父分类\n"
+                + ",2026-11-20,EXPENSE,bad,晚餐,晚餐," + USERNAME + ",导入餐饮,导入父分类\n";
+        importCsv(batch, first)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.createdCount").value(1))
+                .andExpect(jsonPath("$.data.errorCount").value(1))
+                .andExpect(jsonPath("$.data.skippedCount").value(0));
+
+        String fixed = first.replace(",bad,", ",30,");
+        importCsv(batch, fixed)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.createdCount").value(1))
+                .andExpect(jsonPath("$.data.errorCount").value(0))
+                .andExpect(jsonPath("$.data.skippedCount").value(1));
+
+        // 已成功的行内容变化 → 拒绝整批，避免重复入账
+        importCsv(batch, fixed.replace(",20,", ",25,"))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.errorCode").value("IMPORT_CONFLICT"));
+    }
+
+    private org.springframework.test.web.servlet.ResultActions importCsv(String batchId, String content)
+            throws Exception {
+        return mockMvc.perform(multipart("/api/transactions/import")
+                .file(new MockMultipartFile("file", "transactions.csv", "text/csv",
+                        content.getBytes(java.nio.charset.StandardCharsets.UTF_8)))
+                .param("batchId", batchId)
+                .header("X-Ledger-Id", ledgerId)
+                .with(csrf()));
+    }
+
+    private Transaction seededDatedTransaction(String description, TransactionType type, String amount,
+                                               Long accountId, LocalDate date, Category category) {
+        Transaction tx = new Transaction();
+        tx.setLedgerId(ledgerId);
+        tx.setCreatedBy(USERNAME);
+        tx.setAmount(new BigDecimal(amount));
+        tx.setType(type);
+        tx.setDescription(description);
+        tx.setOriginalText(description);
+        tx.setTransactionDate(date);
+        tx.setCategoryEntity(category);
+        tx.setAccountId(accountId);
+        return transactionRepository.saveAndFlush(tx);
     }
 
     private Account account(String name) {

@@ -89,6 +89,23 @@ describe('登录状态的请求隔离', () => {
     expect(auth.state.initialized).toBe(true)
   })
 
+  it('原用户会话过期保留草稿，重新登录清除过期提示，主动退出清除草稿', async () => {
+    const auth = useAuthStore()
+    rememberSession('alice')
+    const key = 'draft:alice:1:manual-transaction'
+    writeLocal(key, { value: { amount: '25.00' } })
+    api.me.mockResolvedValueOnce(null)
+    await auth.initialize(true)
+    expect(auth.state.expired).toBe(true)
+    expect(readLocal(key)).toEqual({ value: { amount: '25.00' } })
+    api.login.mockResolvedValueOnce({ username: 'alice' })
+    await auth.login('alice', 'password')
+    expect(auth.state.expired).toBe(false)
+    await auth.logout()
+    expect(auth.state.expired).toBe(false)
+    expect(readLocal(key)).toBeNull()
+  })
+
   it('服务端身份发生变化时清理旧用户的账本与本机草稿', async () => {
     rememberSession('alice')
     writeLocal('draft:alice:1:analysis-question', { value: { question: '旧用户草稿' } })

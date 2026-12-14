@@ -1,13 +1,14 @@
 <template>
   <div class="view-page">
     <PageHeader title="MCP 连接" subtitle="让你的 AI 助手帮你记账、查账和纠错，每个连接单独授权。">
-      <template #actions>
+      <template v-if="serviceEnabled" #actions>
         <button class="button" type="button" :disabled="!ledger.state.ledgers.length" @click="openCreate"><Plus />新建连接</button>
       </template>
     </PageHeader>
     <MessageBanner :message="message.text" :type="message.type" @dismissed="clear" />
 
-    <section class="card connection-guide">
+    <p v-if="serviceEnabled === false" class="message info" role="status">当前服务器未启用 MCP。仍可查看和撤销已有连接，如需接入请联系管理员。</p>
+    <section v-if="serviceEnabled" class="card connection-guide">
       <div class="guide-icon"><PlugZap /></div>
       <div class="guide-copy">
         <h2>连接你习惯使用的 Agent</h2>
@@ -20,6 +21,7 @@
     <div class="connection-list-heading"><h2>我的连接</h2><button class="button secondary compact" :disabled="loading" @click="load">刷新</button></div>
     <div v-if="loading && !connections.length" class="loading-state" role="status">正在加载连接…</div>
     <div v-else-if="loadFailed" class="empty-state"><p>连接列表加载失败</p><button class="button secondary" @click="load">重试</button></div>
+    <div v-else-if="!connections.length && !serviceEnabled" class="empty-state">暂无连接</div>
     <div v-else-if="!connections.length" class="empty-state"><PlugZap /><h2>给助手一份专属授权</h2><p>选择账本和操作权限，就能开始在对话里记账。</p></div>
     <div v-else class="connection-list">
       <article v-for="connection in connections" :key="connection.id" class="card connection-card">
@@ -35,7 +37,7 @@
         <div class="row-actions">
           <button class="button secondary compact" :disabled="busy" @click="openDetails(connection)">连接详情</button>
           <button class="button secondary compact" :disabled="busy" @click="showCalls(connection)">调用记录</button>
-          <button v-if="connection.status === 'ACTIVE'" class="button secondary compact" :disabled="busy" @click="openRotate(connection)">更换令牌</button>
+          <button v-if="serviceEnabled && connection.status === 'ACTIVE'" class="button secondary compact" :disabled="busy" @click="openRotate(connection)">更换令牌</button>
           <button v-if="connection.status === 'ACTIVE'" class="button danger compact" :disabled="busy" @click="revoke(connection)">撤销连接</button>
         </div>
       </article>
@@ -91,7 +93,7 @@
           <button v-if="issued" class="button" @click="secretOpen = false">我已保存</button>
           <template v-else>
             <button class="button" @click="connectionOpen = false">关闭详情</button>
-            <button v-if="detailConnection?.status === 'ACTIVE'" class="button secondary" :disabled="busy" @click="openRotate(detailConnection)">更换令牌</button>
+            <button v-if="serviceEnabled && detailConnection?.status === 'ACTIVE'" class="button secondary" :disabled="busy" @click="openRotate(detailConnection)">更换令牌</button>
           </template>
         </div>
       </div>
@@ -120,6 +122,7 @@ import { mcpApi, type McpConnection, type McpIssued, type McpCall } from '@/api/
 import { formatDateTime } from '@/utils/format'
 
 const ledger = useLedgerStore()
+const serviceEnabled = ref<boolean | null>(null)
 const { confirm } = useConfirm()
 const { message, showSuccess, showError, clear } = useMessage()
 const { message: modalMessage, showError: modalError, clear: clearModal } = useMessage()
@@ -156,9 +159,14 @@ onBeforeUnmount(clearSensitive)
 
 async function load() {
   loading.value = true; loadFailed.value = false
-  try { const result = await mcpApi.list(); if (active) connections.value = result }
-  catch (error) { if (active) { loadFailed.value = true; showError(error) } }
-  finally { loading.value = false }
+  const owner = generation
+  const [status, result] = await Promise.allSettled([mcpApi.status(), mcpApi.list()])
+  if (!active || owner !== generation) return
+  loading.value = false
+  serviceEnabled.value = status.status === 'fulfilled' ? status.value.enabled : null
+  if (status.status === 'rejected') showError(status.reason, '无法确认 MCP 服务状态，请刷新重试。')
+  if (result.status === 'fulfilled') connections.value = result.value
+  else { loadFailed.value = true; showError(result.reason) }
 }
 function openCreate() {
   clearModal()

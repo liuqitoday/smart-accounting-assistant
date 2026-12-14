@@ -70,9 +70,9 @@ export function buildRecurringBillPayload(form: RecurringBillFormState, tagIds: 
 
 export type RecurringBillStatus = 'on' | 'off' | 'ended'
 
-/** 结束日期早于今天即视为已结束，即使规则仍标记启用（服务端不再生成）。 */
-export function recurringBillStatus(rule: Pick<RecurringBill, 'enabled' | 'endDate'>, today: string): RecurringBillStatus {
-  if (rule.endDate && rule.endDate < today) return 'ended'
+export function recurringBillStatus(rule: Pick<RecurringBill, 'enabled' | 'endDate'> & { nextRunDate?: string }, today: string): RecurringBillStatus {
+  const pending = rule.enabled && rule.nextRunDate && rule.endDate && rule.nextRunDate <= rule.endDate
+  if (rule.endDate && rule.endDate < today && !pending) return 'ended'
   return rule.enabled ? 'on' : 'off'
 }
 
@@ -88,5 +88,5 @@ export function recurringBillStatusLabel(status: RecurringBillStatus): string {
 
 /** 到期规则数：仅统计启用且 nextRunDate 不晚于今天的规则。 */
 export function dueRecurringBillCount(rules: RecurringBill[], today: string): number {
-  return rules.filter(rule => rule.enabled && rule.nextRunDate <= today).length
+  return rules.filter(rule => recurringBillStatus(rule, today) === 'on' && rule.nextRunDate <= today).length
 }

@@ -2,7 +2,9 @@ package com.liuqitech.accountingassistant.service;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.liuqitech.accountingassistant.dto.CreateTransferRequest;
 import com.liuqitech.accountingassistant.dto.SaveTransactionRequest;
+import com.liuqitech.accountingassistant.dto.TransactionDto;
 import com.liuqitech.accountingassistant.dto.TransactionParseResponse;
 import com.liuqitech.accountingassistant.exception.BusinessException;
 import org.springframework.dao.DataAccessException;
@@ -35,14 +37,17 @@ import java.util.function.Consumer;
 @Service
 public class TransactionSaveService {
     private final TransactionService transactionService;
+    private final TransferService transferService;
     private final JdbcTemplate jdbc;
     private final ObjectMapper objectMapper;
     private final TransactionTemplate transaction;
     private final TransactionTemplate receiptRead;
 
-    public TransactionSaveService(TransactionService transactionService, JdbcTemplate jdbc,
-                                  ObjectMapper objectMapper, PlatformTransactionManager manager) {
+    public TransactionSaveService(TransactionService transactionService, TransferService transferService,
+                                  JdbcTemplate jdbc, ObjectMapper objectMapper,
+                                  PlatformTransactionManager manager) {
         this.transactionService = transactionService;
+        this.transferService = transferService;
         this.jdbc = jdbc;
         this.objectMapper = objectMapper;
         this.transaction = new TransactionTemplate(manager);
@@ -93,6 +98,39 @@ public class TransactionSaveService {
         }
     }
 
+    /**
+     * 转账走同一套保存回执：同一 clientRequestId 重试返回首次转账结果，
+     * 内容不同则视为标识复用并拒绝。
+     */
+    public TransactionDto saveTransfer(CreateTransferRequest request, Long ledgerId, String username) {
+        if (request.getClientRequestId() == null) {
+            return transferService.createTransfer(ledgerId, username, request);
+        }
+        String requestId = normalizeRequestId(request.getClientRequestId());
+        String hash = fingerprint(request);
+        try {
+            return transaction.execute(status -> {
+                claim(ledgerId, username, requestId, hash);
+                TransactionDto response = transferService.createTransfer(ledgerId, username, request);
+                jdbc.update("UPDATE transaction_save_receipts SET response_json = ? "
+                                + "WHERE ledger_id = ? AND username = ? AND client_request_id = ?",
+                        toJson(response), ledgerId, username, requestId);
+                return response;
+            });
+        } catch (ReceiptAlreadyClaimed conflict) {
+            List<Receipt> receipts = receiptRead.execute(status -> jdbc.query(
+                    "SELECT request_hash, response_json FROM transaction_save_receipts "
+                            + "WHERE ledger_id = ? AND username = ? AND client_request_id = ?",
+                    (rs, rowNum) -> new Receipt(rs.getString(1), rs.getString(2)), ledgerId, username, requestId));
+            if (receipts.isEmpty()) throw conflict;
+            Receipt receipt = receipts.get(0);
+            if (!receipt.hash().equals(hash)) {
+                throw new BusinessException("这次转账请求已用于另一笔内容，请重新发起", "IDEMPOTENCY_CONFLICT");
+            }
+            return fromJsonTransfer(receipt.response());
+        }
+    }
+
     private void claim(Long ledgerId, String username, String requestId, String hash) {
         try {
             jdbc.update("INSERT INTO transaction_save_receipts "
@@ -121,6 +159,17 @@ public class TransactionSaveService {
         return UUID.fromString(value).toString();
     }
 
+    private String fingerprint(CreateTransferRequest request) {
+        Map<String, Object> values = new LinkedHashMap<>();
+        values.put("type", "TRANSFER");
+        values.put("fromAccountId", request.getFromAccountId());
+        values.put("toAccountId", request.getToAccountId());
+        values.put("amount", decimal(request.getAmount()));
+        values.put("transferDate", request.getTransferDate());
+        values.put("note", request.getNote());
+        return sha256(values);
+    }
+
     private String fingerprint(SaveTransactionRequest request) {
         Map<String, Object> values = new LinkedHashMap<>();
         values.put("amount", decimal(request.getAmount()));
@@ -139,6 +188,10 @@ public class TransactionSaveService {
         // Tags are a set: ordering and duplicates do not change the saved transaction.
         values.put("tagIds", request.getTagIds() == null ? List.of()
                 : request.getTagIds().stream().distinct().sorted().toList());
+        return sha256(values);
+    }
+
+    private String sha256(Object values) {
         try {
             return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256")
                     .digest(toJson(values).getBytes(StandardCharsets.UTF_8)));
@@ -164,6 +217,14 @@ public class TransactionSaveService {
             return objectMapper.readValue(json, TransactionParseResponse.class);
         } catch (JsonProcessingException e) {
             throw new IllegalStateException("Unable to read transaction save receipt", e);
+        }
+    }
+
+    private TransactionDto fromJsonTransfer(String json) {
+        try {
+            return objectMapper.readValue(json, TransactionDto.class);
+        } catch (JsonProcessingException e) {
+            throw new IllegalStateException("Unable to read transfer receipt", e);
         }
     }
 

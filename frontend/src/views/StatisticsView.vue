@@ -1,17 +1,12 @@
 <template>
   <div class="statistics-view">
-    <PageHeader title="统计分析" subtitle="查看当前账本的收支汇总、分类构成和趋势。" />
+    <PageHeader title="统计分析">
+      <template v-if="aiEnabled" #actions>
+        <RouterLink class="button secondary compact" :to="{ name: 'analysis' }"><MessagesSquare /> AI 分析</RouterLink>
+      </template>
+    </PageHeader>
 
     <MessageBanner :message="message.text" :type="message.type" @dismissed="clear" />
-
-    <RouterLink class="card ai-entry-card" :to="{ name: 'analysis' }">
-      <span class="ai-entry-icon"><MessagesSquare /></span>
-      <span class="ai-entry-text">
-        <strong>AI 分析</strong>
-        <small>有什么想问的？让 AI 帮你分析</small>
-      </span>
-      <ChevronRight class="ai-entry-arrow" />
-    </RouterLink>
 
     <section class="section-stack">
       <div ref="periodTabsRef" class="pill-tabs period-tabs t-tabs" role="tablist" aria-label="统计周期">
@@ -43,33 +38,38 @@
           retry-label="重试汇总"
           @retry="loadSummary"
         />
+        <p v-if="summary?.periodStart" class="period-dates">
+          <span>本期 {{ summary.periodStart }} 至 {{ summary.periodEnd }}</span>
+          <span v-if="summary.previousStart">上期 {{ summary.previousStart }} 至 {{ summary.previousEnd }}</span>
+        </p>
         <div class="grid cols-4">
           <div class="card stat-card">
             <span class="stat-label">收入</span>
             <SkeletonBlock v-if="summaryLoading && !summary" style="height: 32px; width: 85%" />
             <StatisticsNumber v-else-if="summary" class="stat-value positive" :value="formatMoney(summary.totalIncome)" />
             <span v-else class="stat-value">—</span>
-            <StatDelta v-if="summary" :pct="summary.incomeChangePct ?? null" :invert="false" />
+            <StatDelta v-if="summary" :current="summary.totalIncome" :pct="summary.incomeChangePct" />
           </div>
           <div class="card stat-card">
             <span class="stat-label">支出</span>
             <SkeletonBlock v-if="summaryLoading && !summary" style="height: 32px; width: 85%" />
             <StatisticsNumber v-else-if="summary" class="stat-value negative" :value="formatMoney(summary.totalExpense)" />
             <span v-else class="stat-value">—</span>
-            <StatDelta v-if="summary" :pct="summary.expenseChangePct ?? null" :invert="true" />
+            <StatDelta v-if="summary" :current="summary.totalExpense" :pct="summary.expenseChangePct" invert />
           </div>
           <div class="card stat-card">
             <span class="stat-label">结余</span>
             <SkeletonBlock v-if="summaryLoading && !summary" style="height: 32px; width: 85%" />
             <StatisticsNumber v-else-if="summary" class="stat-value" :class="balanceClass" :value="formatMoney(summary.balance)" />
             <span v-else class="stat-value">—</span>
-            <StatDelta v-if="summary" :pct="balanceChangePct" :invert="false" />
+            <StatDelta v-if="summary" :current="summary.balance" :previous-balance="toNumber(summary.prevTotalIncome) - toNumber(summary.prevTotalExpense)" />
           </div>
           <div class="card stat-card">
-            <span class="stat-label">交易笔数</span>
+            <span class="stat-label">收支笔数</span>
             <SkeletonBlock v-if="summaryLoading && !summary" style="height: 32px; width: 60%" />
             <StatisticsNumber v-else-if="summary" class="stat-value" :value="summary.transactionCount" />
             <span v-else class="stat-value">—</span>
+            <RouterLink v-if="summary?.periodStart" class="stat-link" :to="{ name: 'transactions', query: { startDate: summary.periodStart, endDate: summary.periodEnd, cashFlowOnly: '1' } }">查看收支明细 <ChevronRight :size="14" /></RouterLink>
           </div>
         </div>
       </div>
@@ -108,6 +108,10 @@
             />
             <div v-if="categoryLoading && !displayedCategory" class="chart-state chart-skeleton" role="status" aria-label="正在加载分类统计"><SkeletonBlock style="height: 220px; width: 100%" /></div>
             <template v-else-if="categoryStats.length">
+              <RouterLink v-if="categoryLink" class="category-link" :to="categoryLink">
+                <span>{{ selectedCategory ? '已选' : '占比最高' }} · {{ categoryLabel(focusedCategory) }} {{ formatPercent(focusedCategory.percentage) }}%</span>
+                <span>查看 {{ focusedCategory.transactionCount }} 笔 <ChevronRight :size="14" /></span>
+              </RouterLink>
               <div class="chart-box">
                 <DoughnutChart
                   :label="categoryChartLabel"
@@ -203,23 +207,24 @@
           <li v-for="(t, i) in topExpenses" :key="t.id" class="rank-item">
             <span class="rank-num" :class="'rank-' + (i + 1)">#{{ i + 1 }}</span>
             <div class="rank-main">
-              <span class="rank-desc">{{ t.description }}</span>
+              <button type="button" class="rank-desc" @click="detail = t">{{ t.description }}</button>
               <span class="rank-sub">
                 {{ categoryName(t) }}
                 <template v-if="t.parsedMerchant"> · {{ t.parsedMerchant }}</template>
                 · {{ formatDate(t.transactionDate) }}
               </span>
             </div>
-            <span class="rank-amount">{{ formatMoney(t.amount) }}</span>
+            <span class="rank-amount">{{ formatSignedMoney(t.amount, t.type) }}</span>
           </li>
         </ol>
       </section>
     </section>
+    <TransactionDetail v-model="detail" />
   </div>
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, onActivated, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
+import { computed, nextTick, onActivated, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import { ChevronRight, MessagesSquare } from 'lucide-vue-next'
 import {
   BarController,
@@ -233,7 +238,8 @@ import {
   PointElement,
   Tooltip
 } from 'chart.js'
-import { statisticsApi } from '@/api'
+import { statisticsApi, transactionsApi } from '@/api'
+import TransactionDetail from '@/components/TransactionDetail.vue'
 import DoughnutChart from '@/components/DoughnutChart.vue'
 import SkeletonBlock from '@/components/SkeletonBlock.vue'
 import { useDataRefresh } from '@/composables/useDataRefresh'
@@ -246,7 +252,7 @@ import StatisticsStatus from '@/components/StatisticsStatus.vue'
 import { useMessage } from '@/composables/useMessage'
 import type { CategoryStatistic, StatisticsSummary, Transaction, TrendData } from '@/types'
 import { baseChartOptions, currencyTooltip, seriesColor } from '@/utils/chartTheme'
-import { formatDate, formatMoney, formatPercent, toNumber } from '@/utils/format'
+import { formatDate, formatMoney, formatPercent, formatSignedMoney, today, toNumber } from '@/utils/format'
 import { useSlidingTabs } from '@/utils/slidingTabs'
 
 Chart.register(
@@ -263,6 +269,7 @@ Chart.register(
 
 const periods = [
   { value: 'current_month', label: '本月' },
+  { value: 'last_month', label: '上月' },
   { value: 'last_3_months', label: '近 3 月' },
   { value: 'last_6_months', label: '近 6 月' },
   { value: 'current_year', label: '今年' }
@@ -277,6 +284,12 @@ type StatisticsPeriod = typeof periods[number]['value']
 type CategoryType = typeof categoryTypes[number]['value']
 
 const period = ref<StatisticsPeriod>('current_month')
+const aiEnabled = ref(false)
+const detail = ref<Transaction | null>(null)
+onMounted(async () => {
+  try { aiEnabled.value = (await transactionsApi.capabilities()).textParsingEnabled !== false }
+  catch { aiEnabled.value = false }
+})
 const categoryType = ref<CategoryType>('EXPENSE')
 const summaryLoading = ref(false)
 const categoryLoading = ref(false)
@@ -363,21 +376,26 @@ function trendConfig(value: StatisticsPeriod) {
   switch (value) {
     case 'current_month':
       return { daily: true, months: 0, title: '本月每日趋势' }
+    case 'last_month':
+      return { daily: true, months: 0, title: '上月每日趋势' }
     case 'last_3_months':
       return { daily: false, months: 3, title: '近 3 月趋势' }
     case 'last_6_months':
       return { daily: false, months: 6, title: '近 6 月趋势' }
     case 'current_year':
-      return { daily: false, months: new Date().getMonth() + 1, title: '今年趋势' }
+      return { daily: false, months: Number(today().slice(5, 7)), title: '今年趋势' }
   }
 }
 
-/** 结余环比：由当期结余与上一同期结余推导（结余上升为好） */
-const balanceChangePct = computed<number | null>(() => {
-  const cur = toNumber(summary.value?.balance)
-  const prev = toNumber(summary.value?.prevTotalIncome) - toNumber(summary.value?.prevTotalExpense)
-  if (prev === 0) return null
-  return (cur - prev) / prev * 100
+const focusedCategory = computed(() => categoryStats.value.find(item => item.categoryId === selectedCategory.value) || categoryStats.value[0])
+const categoryLink = computed(() => {
+  const category = displayedCategory.value
+  const range = summary.value
+  if (!category || category.period !== displayedSummary.value?.period || !range?.periodStart || !focusedCategory.value?.categoryId) return null
+  return { name: 'transactions', query: {
+    categoryId: String(focusedCategory.value.categoryId), type: category.type,
+    startDate: range.periodStart, endDate: range.periodEnd
+  } }
 })
 
 useDataRefresh(loadAll)
@@ -588,6 +606,9 @@ function categoryName(t: Transaction): string {
 
 <style scoped>
 .stats-status.summary-status, .stats-status.heading-status { padding-inline: 0; }
+.statistics-view :deep(.page-header), .chart-grid .panel-header { flex-direction: row; align-items: center; flex-wrap: wrap; gap: 8px; }
+.statistics-view :deep(.page-actions) { width: auto; }
+.statistics-view :deep(.page-actions .button) { min-height: 44px; }
 .statistics-panel-heading { flex-direction: row; align-items: center; flex-wrap: wrap; }
 .heading-status { justify-content: flex-end; }
 .chart-skeleton { padding: 20px; }
@@ -650,6 +671,12 @@ function categoryName(t: Transaction): string {
 
 .rank-desc {
   display: block;
+  background: transparent;
+  padding: 0;
+  border: 0;
+  color: inherit;
+  max-width: 100%;
+  text-align: left;
   font-weight: 700;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -712,14 +739,14 @@ function categoryName(t: Transaction): string {
 }
 
 .category-toggle .t-tab {
-  height: 28px;
+  height: 44px;
   padding: 4px 14px;
   font-size: 13px;
 }
 
 .category-toggle .t-tabs-pill {
   top: 3px;
-  height: 28px;
+  height: 44px;
 }
 
 .category-table-wrap {
@@ -780,7 +807,7 @@ function categoryName(t: Transaction): string {
 @media (max-width: 820px) {
   .period-tabs {
     display: grid;
-    grid-template-columns: repeat(4, minmax(0, 1fr));
+    grid-template-columns: repeat(5, minmax(0, 1fr));
     width: 100%;
     min-width: 0;
     gap: 3px;
@@ -788,7 +815,9 @@ function categoryName(t: Transaction): string {
 
   .period-tabs .t-tab {
     min-width: 0;
-    padding-inline: 6px;
+    padding-inline: 0;
+    white-space: nowrap;
+    font-size: 13px;
   }
 
   .chart-box {
@@ -801,32 +830,19 @@ function categoryName(t: Transaction): string {
   }
 }
 
-.ai-entry-card {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 14px 16px;
-  margin-bottom: 16px;
-  text-decoration: none;
-  color: inherit;
+.period-tabs .t-tab, .period-tabs .t-tabs-pill { height: 44px; }
+@media (min-width: 821px) {
+  .period-tabs { width: fit-content; max-width: 100%; }
 }
-
-.ai-entry-icon {
-  display: grid;
-  place-items: center;
-  width: 38px;
-  height: 38px;
-  border-radius: 12px;
-  background: var(--color-primary-soft);
-  color: var(--color-primary-text);
-  flex-shrink: 0;
+@media (max-width: 820px) {
+  .statistics-view :deep(.page-header) { margin-bottom: 12px; }
+  .section-stack { gap: 16px; }
+  .category-toggle .t-tab { padding-inline: 10px; }
 }
-
-.ai-entry-icon svg { width: 20px; height: 20px; }
-
-.ai-entry-text { display: flex; flex-direction: column; gap: 2px; }
-
-.ai-entry-text small { color: var(--color-muted); }
-
-.ai-entry-arrow { margin-left: auto; width: 18px; height: 18px; color: var(--color-muted); }
+.period-dates { display: flex; flex-wrap: wrap; gap: 4px 20px; margin: 0 0 12px; color: var(--color-muted); font-size: 13px; }
+.category-link, .stat-link, .category-link span { display: flex; align-items: center; gap: 3px; }
+.stat-link, .category-link { color: var(--color-primary-text); font-size: 13px; font-weight: 600; min-height: 44px; }
+.stat-link { margin-block: -11px; }
+.category-link { justify-content: space-between; margin-inline: 16px; flex-wrap: wrap; }
+.category-link span:first-child { color: var(--color-text); }
 </style>

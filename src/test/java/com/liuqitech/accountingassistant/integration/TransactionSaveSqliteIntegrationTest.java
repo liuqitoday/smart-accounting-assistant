@@ -23,6 +23,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.test.context.support.WithMockUser;
@@ -238,6 +239,69 @@ class TransactionSaveSqliteIntegrationTest {
                 .andExpect(jsonPath("$.data[0].default").value(true))
                 .andExpect(jsonPath("$.data[0].active").value(true))
                 .andExpect(jsonPath("$.data[0].currentBalance").doesNotExist());
+    }
+
+    @Test
+    void transferRetryReplaysReceiptAndRejectsKeyReuse() throws Exception {
+        Category transferCategory = new Category();
+        transferCategory.setName("转账");
+        transferCategory.setLevel(1);
+        transferCategory.setType(TransactionType.TRANSFER);
+        categories.save(transferCategory);
+        Account from = seededAccount("转出账户");
+        Account to = seededAccount("转入账户");
+        Map<String, Object> body = new java.util.HashMap<>(Map.of(
+                "clientRequestId", UUID.randomUUID().toString(),
+                "fromAccountId", from.getId(),
+                "toAccountId", to.getId(),
+                "amount", "12.50",
+                "transferDate", "2026-11-20",
+                "note", "测试转账"));
+        String first = mvc.perform(post("/api/transfers").with(csrf()).header("X-Ledger-Id", ledgerId)
+                        .contentType(MediaType.APPLICATION_JSON).content(mapper.writeValueAsBytes(body)))
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+        long id = mapper.readTree(first).path("data").path("id").asLong();
+
+        String replay = mvc.perform(post("/api/transfers").with(csrf()).header("X-Ledger-Id", ledgerId)
+                        .contentType(MediaType.APPLICATION_JSON).content(mapper.writeValueAsBytes(body)))
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+        assertThat(mapper.readTree(replay).path("data").path("id").asLong()).isEqualTo(id);
+        assertThat(countTransactions()).isEqualTo(1);
+
+        body.put("amount", "13.50");
+        mvc.perform(post("/api/transfers").with(csrf()).header("X-Ledger-Id", ledgerId)
+                        .contentType(MediaType.APPLICATION_JSON).content(mapper.writeValueAsBytes(body)))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.errorCode").value("IDEMPOTENCY_CONFLICT"));
+        assertThat(countTransactions()).isEqualTo(1);
+    }
+
+    @Test
+    void analysisOptionQueriesPrioritizeNamesMentionedInQuestion() {
+        Account ordinary = seededAccount("工资卡");
+        Account mentioned = seededAccount("餐饮卡");
+        assertThat(accounts.findAnalysisOptionsByLedgerId(ledgerId, "用" + mentioned.getName() + "买单",
+                        PageRequest.of(0, 10)))
+                .extracting(option -> option.getName())
+                .containsSubsequence(mentioned.getName(), ordinary.getName());
+
+        Category category = new Category();
+        category.setName("专属分类" + ledgerId);
+        category.setLevel(1);
+        category.setType(TransactionType.EXPENSE);
+        categories.save(category);
+        assertThat(categories.findAnalysisOptions("按" + category.getName() + "统计", PageRequest.of(0, 100)))
+                .extracting(option -> option.getName())
+                .startsWith(category.getName());
+    }
+
+    private Account seededAccount(String name) {
+        Account account = new Account();
+        account.setName(name + ledgerId);
+        account.setType(AccountType.CASH);
+        account.setLedgerId(ledgerId);
+        account.setCreatedBy(USER);
+        return accounts.save(account);
     }
 
     private JsonNode postSave(SaveTransactionRequest request, int status) throws Exception {

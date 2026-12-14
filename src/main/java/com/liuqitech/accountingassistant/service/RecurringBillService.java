@@ -69,10 +69,30 @@ public class RecurringBillService {
     @Transactional
     public RecurringBillDto update(Long ledgerId, Long id, UpdateRecurringBillRequest request) {
         RecurringBill bill = requireBill(ledgerId, id);
+        boolean oldEnabled = bill.isEnabled();
+        LocalDate oldStartDate = bill.getStartDate();
+        Integer oldDayOfMonth = bill.getDayOfMonth();
+        LocalDate oldNextRunDate = bill.getNextRunDate();
+
         applyRequest(bill, ledgerId, request, false);
-        if (request.getEnabled() != null) {
-            bill.setEnabled(request.getEnabled());
+        boolean enabled = request.getEnabled() != null ? request.getEnabled() : oldEnabled;
+        bill.setEnabled(enabled);
+
+        // 只改金额/备注等内容时保留尚未生成的期次；只有开始日或生成日变化、
+        // 或从停用恢复时才重新排期，避免编辑把待补记的往期悄悄跳过。
+        LocalDate nextRunDate = bill.getNextRunDate();
+        boolean resuming = enabled && !oldEnabled;
+        if (!resuming && request.getStartDate().equals(oldStartDate)
+                && request.getDayOfMonth().equals(oldDayOfMonth) && oldNextRunDate != null) {
+            nextRunDate = oldNextRunDate;
+        } else if (request.getStartDate().isBefore(AppClock.today())) {
+            nextRunDate = RecurringBillScheduleCalculator.firstRunOnOrAfter(
+                    request.getFrequency(), AppClock.today(), request.getDayOfMonth());
         }
+        if (enabled && request.getEndDate() != null && nextRunDate.isAfter(request.getEndDate())) {
+            throw new BusinessException("结束日期早于下次生成日");
+        }
+        bill.setNextRunDate(nextRunDate);
 
         RecurringBill saved = recurringBillRepository.save(bill);
         logger.info("账本 {} 更新周期账单规则成功: {}", ledgerId, saved.getName());
@@ -128,6 +148,7 @@ public class RecurringBillService {
                 logger.error("账本 {} 周期账单规则 {} 生成失败，已跳过: {}",
                         bill.getLedgerId(), bill.getId(), e.getMessage(), e);
                 total.addProcessedRule();
+                total.addFailedRule(bill.getId());
             }
         }
         return total;
@@ -165,9 +186,9 @@ public class RecurringBillService {
             counterAccountId = null;
         }
 
-        LocalDate anchorDate = create ? request.getStartDate() : max(request.getStartDate(), AppClock.today());
+        // 首期始终从开始日推算；编辑时是否保留旧的 nextRunDate 由 update 决定。
         LocalDate nextRunDate = RecurringBillScheduleCalculator.firstRunOnOrAfter(
-                request.getFrequency(), anchorDate, request.getDayOfMonth());
+                request.getFrequency(), request.getStartDate(), request.getDayOfMonth());
         if (request.getEndDate() != null && nextRunDate.isAfter(request.getEndDate())) {
             throw new BusinessException("结束日期早于首次生成日");
         }

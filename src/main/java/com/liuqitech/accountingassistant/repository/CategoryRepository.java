@@ -41,6 +41,7 @@ public interface CategoryRepository extends JpaRepository<Category, Long> {
     /**
      * 分析 prompt 用的轻量分类选项（全局分类，一级优先）。
      */
-    @Query("SELECT c.id AS id, c.name AS name FROM Category c ORDER BY c.level ASC, c.id ASC")
-    List<AnalysisNamedOption> findAnalysisOptions(Pageable pageable);
+    @Query("SELECT c.id AS id, c.name AS name FROM Category c "
+         + "ORDER BY CASE WHEN locate(c.name, :question) > 0 THEN 0 ELSE 1 END, c.level ASC, c.id ASC")
+    List<AnalysisNamedOption> findAnalysisOptions(@Param("question") String question, Pageable pageable);
 }

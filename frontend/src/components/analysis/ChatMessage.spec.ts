@@ -74,6 +74,16 @@ describe('ChatMessage', () => {
     expect(wrapper.text()).toContain('¥123.45')
   })
 
+  it('已有可直接跳转的明细入口时，保留其他追问', () => {
+    const message = assistantMessageWithFollowUps(['查看明细', '上个月呢'])
+    const payload = JSON.parse(message.payload!)
+    payload.results = [{ kind: 'AGGREGATE', metric: 'SUM', values: { value: '25.5' } }]
+    message.payload = JSON.stringify(payload)
+    const wrapper = mount(ChatMessage, { props: { message } })
+    expect(wrapper.findAll('.details-link')).toHaveLength(1)
+    expect(wrapper.findAll('.follow-up').map(button => button.text())).toEqual(['上个月呢'])
+  })
+
   it('emits follow-up when a suggested question is clicked', async () => {
     const wrapper = mount(ChatMessage, {
       props: {

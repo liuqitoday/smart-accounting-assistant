@@ -30,10 +30,10 @@ export function setUnauthorizedHandler(handler: () => void): void {
   unauthorizedHandler = handler
 }
 
-export function clearSession(): void {
+export function clearSession(keepDrafts = false): void {
   advanceSessionEpoch()
   clearQueryCache()
-  clearUserLocalData()
+  clearUserLocalData(keepDrafts)
   setActiveLedgerId(null)
 }
 
@@ -247,8 +247,8 @@ async function timedFetch(path: string, init: RequestInit, timeout = 15000): Pro
 }
 
 function handleUnauthorized(payload?: ApiResponse<unknown> | null): never {
-  clearSession()
-  unauthorizedHandler?.()
+  if (unauthorizedHandler) unauthorizedHandler()
+  else clearSession(true)
   throw new ApiError(payload?.message || '登录已过期，请重新登录', 401, payload ?? undefined)
 }
 

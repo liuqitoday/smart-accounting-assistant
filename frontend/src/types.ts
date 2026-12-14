@@ -11,6 +11,13 @@ export interface ApiResponse<T> {
   errorCode?: string
 }
 
+export interface TransactionTotals {
+  count: number
+  income: number | string
+  expense: number | string
+  future: number
+}
+
 export interface PageResponse<T> {
   content: T[]
   totalElements: number
@@ -19,6 +26,11 @@ export interface PageResponse<T> {
   number: number
   first: boolean
   last: boolean
+}
+
+export interface TransactionPage extends PageResponse<Transaction> {
+  totals?: TransactionTotals
+  daySummaries?: Record<string, TransactionTotals>
 }
 
 export interface AuthResponse {
@@ -52,6 +64,7 @@ export interface Account {
   type: AccountType
   initialBalance: number | string
   currentBalance: number | string
+  projectedBalance?: number | string
   icon?: string | null
   color?: string | null
   active: boolean
@@ -84,6 +97,9 @@ export interface LedgerMember {
 
 export interface Transaction {
   id: number
+  version: number
+  deletedAt?: string | null
+  createdBy?: string
   amount: number | string
   type: TransactionType
   description: string
@@ -152,6 +168,8 @@ export interface SaveRecurringBillRequest {
 }
 
 export interface GenerateRecurringBillsResult {
+  failedRuleCount?: number
+  failedRuleIds?: number[]
   processedRuleCount: number
   generatedCount: number
   skippedCount: number
@@ -202,6 +220,7 @@ export interface SaveTransactionRequest {
 }
 
 export interface TransactionCapabilities {
+  textParsingEnabled?: boolean
   imageParsingEnabled: boolean
   maxImageSizeBytes: number
   supportedImageTypes: string[]
@@ -220,6 +239,7 @@ export interface ImageTransactionParseResponse {
 }
 
 export interface UpdateTransactionRequest {
+  expectedVersion: number
   amount: number | string
   type: RegularTransactionType
   description: string
@@ -233,6 +253,8 @@ export interface UpdateTransactionRequest {
 }
 
 export interface TransactionFilters {
+  status?: 'deleted'
+  cashFlowOnly?: '1'
   keyword?: string
   type?: TransactionType | ''
   startDate?: string
@@ -256,6 +278,8 @@ export interface StatisticsSummary {
   transactionCount: number
   periodStart: string
   periodEnd: string
+  previousStart?: string
+  previousEnd?: string
   /** 上一同期收入（环比用） */
   prevTotalIncome: number | string
   /** 上一同期支出 */
@@ -286,6 +310,7 @@ export interface ImportResult {
   totalRows: number
   createdCount: number
   updatedCount: number
+  skippedCount: number
   errorCount: number
   errors: Array<{
     row: number
@@ -344,6 +369,7 @@ export interface AnalysisNetCashFlowResult extends AnalysisResultBase {
 }
 export interface AnalysisBreakdownResult extends AnalysisResultBase {
   kind: 'BREAKDOWN'
+  total?: number | string
   rows: Array<{ id?: number | null; label: string; parentLabel?: string | null; value: number | string; count: number; percentage: number | string }>
   associationShare: boolean
 }

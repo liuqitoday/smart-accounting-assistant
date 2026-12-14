@@ -43,6 +43,24 @@ function account(id: number, overrides: Partial<AccountOption> = {}): AccountOpt
 }
 
 describe('文字解析草稿与异步体验', () => {
+  it('解析失败后转手动，用户输入仍保留', async () => {
+    parseOnly.mockRejectedValueOnce(new Error('解析服务不可用'))
+    const wrapper = render()
+    await parse(wrapper)
+    await wrapper.findAll('button').find(button => button.text() === '转手动填写')!.trigger('click')
+    expect(wrapper.emitted('manual')).toEqual([['午饭 25 元']])
+    expect(wrapper.get<HTMLTextAreaElement>('#transactionText').element.value).toBe('午饭 25 元')
+  })
+
+  it.each([['微信支付 25 元', '1'], ['微信转到现金 25 元', '']])('优先匹配明确提到的唯一账户，多个匹配不猜测 %s', async (text, selected) => {
+    const wrapper = render([account(1, { name: '微信' }), account(2, { name: '现金', default: true })])
+    await wrapper.get('#transactionText').setValue(text)
+    await wrapper.findAll('button').find(button => button.text().includes('解析这笔账'))!.trigger('click')
+    await flushPromises()
+    expect(wrapper.get<HTMLSelectElement>('#parsed-account').element.value).toBe(selected)
+    expect(submit).not.toHaveBeenCalled()
+  })
+
   it('解析后收起原文，修改和收起保留核对结果，重新解析才应用新原文', async () => {
     const wrapper = render([], true)
     const source = wrapper.get('.composer-source').element

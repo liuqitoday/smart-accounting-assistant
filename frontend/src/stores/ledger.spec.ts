@@ -22,6 +22,18 @@ beforeEach(() => {
 })
 
 describe('账本加载的用户和生命周期隔离', () => {
+  it('其他窗口的选择不会改变当前窗口的请求和刷新目标', async () => {
+    api.list.mockResolvedValue([ledger(1, '日常'), ledger(2, '旅行')])
+    const store = useLedgerStore()
+    await store.load()
+    localStorage.setItem('activeLedgerId', '2')
+    expect(activeLedgerId()).toBe('1')
+    expect((await store.load(true))?.id).toBe(1)
+    store.switchTo(2)
+    localStorage.setItem('activeLedgerId', '1')
+    expect(activeLedgerId()).toBe('2')
+  })
+
   it('退出并改登后独立加载，迟到结果不能写入新用户账本', async () => {
     const old = deferred<Ledger[]>()
     const current = deferred<Ledger[]>()

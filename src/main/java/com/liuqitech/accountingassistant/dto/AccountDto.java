@@ -20,8 +20,10 @@ public class AccountDto {
     private String name;
     private AccountType type;
     private BigDecimal initialBalance;
-    /** 当前余额（计算值）：期初 + Σ收入 − Σ支出 */
+    /** 当前余额（计算值）：期初 + 已到交易日的收入 − 支出 */
     private BigDecimal currentBalance;
+    /** 预计余额（计算值）：当前余额再计入未来日期的待发生交易 */
+    private BigDecimal projectedBalance;
     private String icon;
     private String color;
     private boolean active;
@@ -71,6 +73,14 @@ public class AccountDto {
 
     public void setCurrentBalance(BigDecimal currentBalance) {
         this.currentBalance = currentBalance;
+    }
+
+    public BigDecimal getProjectedBalance() {
+        return projectedBalance;
+    }
+
+    public void setProjectedBalance(BigDecimal projectedBalance) {
+        this.projectedBalance = projectedBalance;
     }
 
     public String getIcon() {
