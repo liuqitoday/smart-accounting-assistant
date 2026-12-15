@@ -458,6 +458,44 @@ class TransactionIntegrationTest {
                 .andExpect(jsonPath("$.errorCode").value("IMPORT_CONFLICT"));
     }
 
+    @Test
+    void statisticsSupportCustomRangesAndRejectInvalidOnes() throws Exception {
+        Account statsAccount = account("统计范围账户");
+        seededDatedTransaction("范围内", TransactionType.EXPENSE, "20.00",
+                statsAccount.getId(), LocalDate.of(2024, 2, 29), expenseCategory);
+        seededDatedTransaction("范围外", TransactionType.EXPENSE, "30.00",
+                statsAccount.getId(), LocalDate.of(2024, 3, 2), expenseCategory);
+
+        mockMvc.perform(get("/api/statistics/summary").header("X-Ledger-Id", ledgerId)
+                        .param("period", "custom")
+                        .param("startDate", "2024-02-29")
+                        .param("endDate", "2024-03-01"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.totalExpense").value(20.0))
+                .andExpect(jsonPath("$.data.periodStart").value("2024-02-29"))
+                .andExpect(jsonPath("$.data.periodEnd").value("2024-03-01"))
+                .andExpect(jsonPath("$.data.previousStart").value("2024-02-27"))
+                .andExpect(jsonPath("$.data.previousEnd").value("2024-02-28"));
+
+        for (String path : java.util.List.of("by-category", "trend", "trend/daily", "top-expenses")) {
+            mockMvc.perform(get("/api/statistics/" + path).header("X-Ledger-Id", ledgerId)
+                            .param("period", "custom")
+                            .param("startDate", "2024-02-29")
+                            .param("endDate", "2024-03-01"))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.data").isArray());
+        }
+
+        for (String query : java.util.List.of(
+                "period=custom",
+                "period=custom&startDate=2024-01-01&endDate=2025-01-01",
+                "period=custom&startDate=2024-03-01&endDate=2024-02-29")) {
+            mockMvc.perform(get("/api/statistics/summary?" + query).header("X-Ledger-Id", ledgerId))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.success").value(false));
+        }
+    }
+
     private org.springframework.test.web.servlet.ResultActions importCsv(String batchId, String content)
             throws Exception {
         return mockMvc.perform(multipart("/api/transactions/import")

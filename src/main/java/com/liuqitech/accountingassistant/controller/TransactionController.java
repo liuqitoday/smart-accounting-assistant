@@ -9,6 +9,8 @@ import com.liuqitech.accountingassistant.dto.TransactionDto;
 import com.liuqitech.accountingassistant.dto.TransactionPageDto;
 import com.liuqitech.accountingassistant.dto.TransactionParseRequest;
 import com.liuqitech.accountingassistant.dto.TransactionParseResponse;
+import com.liuqitech.accountingassistant.dto.UndoImportRequest;
+import com.liuqitech.accountingassistant.dto.UndoImportResult;
 import com.liuqitech.accountingassistant.dto.UpdateTransactionRequest;
 import com.liuqitech.accountingassistant.dto.UpdateTagsRequest;
 import com.liuqitech.accountingassistant.enums.TransactionType;
@@ -298,15 +300,57 @@ public class TransactionController {
     }
 
     /**
-     * 导入交易记录CSV
+     * 导入交易记录CSV（兼容旧客户端；同样执行查重并支持批次回执）
      */
     @PostMapping("/import")
     public ApiResponse<ImportResult> importTransactions(@RequestParam("file") MultipartFile file,
                                                         @RequestParam(value = "batchId", required = false) String batchId,
+                                                        @RequestParam(value = "duplicatePolicy", required = false) String duplicatePolicy,
                                                         HttpServletRequest request) {
+        return importCsv(file, batchId, duplicatePolicy, TransactionService.ImportMode.IMPORT, null, request);
+    }
+
+    /**
+     * 预览 CSV 导入：完整校验并返回计数、疑似重复与错误列表，不写入任何数据
+     */
+    @PostMapping("/import/preview")
+    public ApiResponse<ImportResult> previewImport(@RequestParam("file") MultipartFile file,
+                                                   @RequestParam(value = "batchId", required = false) String batchId,
+                                                   @RequestParam(value = "duplicatePolicy", required = false) String duplicatePolicy,
+                                                   HttpServletRequest request) {
+        return importCsv(file, batchId, duplicatePolicy, TransactionService.ImportMode.PREVIEW, null, request);
+    }
+
+    /**
+     * 确认 CSV 导入：必须携带预览令牌，防止预览后文件或账单变化导致误写
+     */
+    @PostMapping("/import/confirm")
+    public ApiResponse<ImportResult> confirmImport(@RequestParam("file") MultipartFile file,
+                                                   @RequestParam(value = "batchId", required = false) String batchId,
+                                                   @RequestParam(value = "duplicatePolicy", required = false) String duplicatePolicy,
+                                                   @RequestParam(value = "previewToken", required = false) String previewToken,
+                                                   HttpServletRequest request) {
+        return importCsv(file, batchId, duplicatePolicy, TransactionService.ImportMode.CONFIRM, previewToken, request);
+    }
+
+    /**
+     * 撤销一次批次导入新增的交易（移入最近删除；已更新交易不受影响）
+     */
+    @PostMapping("/import/undo")
+    public ApiResponse<UndoImportResult> undoImport(@RequestBody UndoImportRequest body,
+                                                    HttpServletRequest request) {
         Long ledgerId = LedgerContext.ledgerId(request);
         String username = LedgerContext.username(request);
-        logger.info("用户 {} 向账本 {} 上传 CSV 导入（批次 {}）", username, ledgerId, batchId);
+        logger.info("用户 {} 在账本 {} 撤销 CSV 导入", username, ledgerId);
+        return ApiResponse.success(transactionService.undoImport(ledgerId, username, body.getUndoId()));
+    }
+
+    private ApiResponse<ImportResult> importCsv(MultipartFile file, String batchId, String duplicatePolicy,
+                                                TransactionService.ImportMode mode, String previewToken,
+                                                HttpServletRequest request) {
+        Long ledgerId = LedgerContext.ledgerId(request);
+        String username = LedgerContext.username(request);
+        logger.info("用户 {} 向账本 {} 上传 CSV 导入（批次 {}，模式 {}）", username, ledgerId, batchId, mode);
 
         if (file.isEmpty()) {
             throw new BusinessException("文件不能为空");
@@ -316,8 +360,10 @@ public class TransactionController {
         if (filename == null || !filename.toLowerCase().endsWith(".csv")) {
             throw new BusinessException("只支持 CSV 文件");
         }
-
-        ImportResult result = transactionService.importTransactionsFromCSV(ledgerId, username, file, batchId);
+        boolean allowDuplicates = duplicatePolicy != null
+                && "allow".equalsIgnoreCase(duplicatePolicy.trim());
+        ImportResult result = transactionService.importTransactionsFromCSV(
+                ledgerId, username, file, batchId, mode, allowDuplicates, previewToken);
         return ApiResponse.success(result);
     }
 }

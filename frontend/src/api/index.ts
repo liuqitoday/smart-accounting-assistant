@@ -132,11 +132,16 @@ export const transactionsApi = {
     const response = await rawFetch(`/api/transactions/export${queryString(filters as Record<string, unknown>)}`)
     return response.blob()
   },
-  import(file: File, batchId?: string) {
+  import(file: File, batchId: string, allowDuplicates = false, previewToken?: string) {
     const data = new FormData()
     data.append('file', file)
-    if (batchId) data.append('batchId', batchId)
-    return post<ImportResult>('/api/transactions/import', data)
+    data.append('batchId', batchId)
+    if (allowDuplicates) data.append('duplicatePolicy', 'allow')
+    if (previewToken) data.append('previewToken', previewToken)
+    return post<ImportResult>(`/api/transactions/import/${previewToken ? 'confirm' : 'preview'}`, data)
+  },
+  undoImport(undoId: string) {
+    return post<{ undoneCount: number }>('/api/transactions/import/undo', { undoId })
   }
 }
 
@@ -164,21 +169,27 @@ export const recurringBillsApi = {
   }
 }
 
+export type StatisticsRange = { startDate: string; endDate: string }
+
+function statisticsParams(period: string | StatisticsRange) {
+  return typeof period === 'string' ? { period } : { period: 'custom', ...period }
+}
+
 export const statisticsApi = {
-  summary(period: string) {
-    return get<StatisticsSummary>('/api/statistics/summary', { period })
+  summary(period: string | StatisticsRange) {
+    return get<StatisticsSummary>('/api/statistics/summary', statisticsParams(period))
   },
-  byCategory(period: string, type: TransactionType = 'EXPENSE') {
-    return get<CategoryStatistic[]>('/api/statistics/by-category', { period, type })
+  byCategory(period: string | StatisticsRange, type: TransactionType = 'EXPENSE') {
+    return get<CategoryStatistic[]>('/api/statistics/by-category', { ...statisticsParams(period), type })
   },
-  trend(months = 6) {
-    return get<TrendData[]>('/api/statistics/trend', { months })
+  trend(months: number | StatisticsRange = 6) {
+    return get<TrendData[]>('/api/statistics/trend', typeof months === 'number' ? { months } : statisticsParams(months))
   },
-  dailyTrend(period: string) {
-    return get<TrendData[]>('/api/statistics/trend/daily', { period })
+  dailyTrend(period: string | StatisticsRange) {
+    return get<TrendData[]>('/api/statistics/trend/daily', statisticsParams(period))
   },
-  topExpenses(period: string) {
-    return get<Transaction[]>('/api/statistics/top-expenses', { period })
+  topExpenses(period: string | StatisticsRange) {
+    return get<Transaction[]>('/api/statistics/top-expenses', statisticsParams(period))
   },
   recent() {
     return get<Transaction[]>('/api/statistics/recent')

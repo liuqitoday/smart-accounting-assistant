@@ -9,7 +9,7 @@
 export const LONG_REQUEST_TIMEOUT_MS = 150_000
 export const DEFAULT_REQUEST_TIMEOUT_MS = 20_000
 
-const LONG_RUNNING_PATHS = /\/parse-|\/analysis\/chat/
+const LONG_RUNNING_PATHS = /\/parse-|\/analysis\/chat|\/transactions\/import/
 
 /** 认证与 MCP 管理端点结果随权限变化，永远不进入查询缓存。 */
 const UNCACHEABLE_PATHS = /\/auth\/|\/members|\/api\/mcp\//
@@ -55,8 +55,12 @@ const tagPrefixes = ['/api/tags', '/api/transactions', '/api/recurring-bills']
 
 const MUTATION_EFFECTS: Array<{ matches: (path: string) => boolean; effect: MutationEffect }> = [
   {
-    matches: path => /\/auth\/|\/parse-|\/analysis\/chat/.test(path),
+    matches: path => path === '/api/transactions/import/preview' || /\/auth\/|\/parse-|\/analysis\/chat/.test(path),
     effect: { skip: true, prefixes: [], flush: false }
+  },
+  {
+    matches: path => path === '/api/transactions/import/confirm',
+    effect: { skip: false, prefixes: [...transactionPrefixes, '/api/tags'], flush: false }
   },
   {
     matches: path => /^\/api\/(transactions|transfers|recurring-bills)/.test(path),

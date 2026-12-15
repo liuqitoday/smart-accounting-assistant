@@ -961,7 +961,7 @@ function openImportModal(): void {
 }
 
 async function onImported(): Promise<void> {
-  await navigatePage(0)
+  await Promise.all([loadFilterData(), navigatePage(0)])
 }
 
 async function onRecurringGenerated(): Promise<void> {

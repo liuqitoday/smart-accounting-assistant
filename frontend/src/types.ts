@@ -307,10 +307,21 @@ export interface TrendData {
 }
 
 export interface ImportResult {
+  previewToken?: string
+  undoId?: string
   totalRows: number
   createdCount: number
   updatedCount: number
   skippedCount: number
+  duplicateCount: number
+  duplicates: Array<{
+    row: number
+    transactionId: number
+    sourceRow: number
+    date: string
+    description: string
+    amount: string
+  }>
   errorCount: number
   errors: Array<{
     row: number

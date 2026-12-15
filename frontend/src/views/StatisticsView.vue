@@ -19,8 +19,8 @@
           role="tab"
           :id="`period-tab-${item.value}`"
           aria-controls="statistics-period-panel"
-          :tabindex="period === item.value ? 0 : -1"
-          :aria-selected="period === item.value"
+          :tabindex="selectedTab === item.value ? 0 : -1"
+          :aria-selected="selectedTab === item.value"
           @click="selectPeriod(item.value)"
           @keydown="handlePeriodTabKeydown"
         >
@@ -29,6 +29,12 @@
       </div>
 
       <div id="statistics-period-panel" role="tabpanel" aria-labelledby="statistics-summary-context">
+        <form v-if="selectedTab === 'custom'" class="custom-range" @submit.prevent="applyRange">
+          <label class="form-field">开始日期<input v-model="rangeStart" class="input" type="date" required /></label>
+          <label class="form-field">结束日期<input v-model="rangeEnd" class="input" type="date" required /></label>
+          <button class="button" type="submit" :disabled="!!rangeError">应用日期</button>
+          <p v-if="rangeError" class="range-error" role="alert">{{ rangeError }}</p>
+        </form>
         <StatisticsStatus
           class="summary-status"
           context-id="statistics-summary-context"
@@ -238,7 +244,7 @@ import {
   PointElement,
   Tooltip
 } from 'chart.js'
-import { statisticsApi, transactionsApi } from '@/api'
+import { statisticsApi, transactionsApi, type StatisticsRange } from '@/api'
 import TransactionDetail from '@/components/TransactionDetail.vue'
 import DoughnutChart from '@/components/DoughnutChart.vue'
 import SkeletonBlock from '@/components/SkeletonBlock.vue'
@@ -272,7 +278,8 @@ const periods = [
   { value: 'last_month', label: '上月' },
   { value: 'last_3_months', label: '近 3 月' },
   { value: 'last_6_months', label: '近 6 月' },
-  { value: 'current_year', label: '今年' }
+  { value: 'current_year', label: '今年' },
+  { value: 'custom', label: '自定义' }
 ] as const
 
 const categoryTypes = [
@@ -280,10 +287,20 @@ const categoryTypes = [
   { value: 'INCOME', label: '收入' }
 ] as const
 
-type StatisticsPeriod = typeof periods[number]['value']
+type PeriodTab = typeof periods[number]['value']
+type StatisticsPeriod = Exclude<PeriodTab, 'custom'> | StatisticsRange
 type CategoryType = typeof categoryTypes[number]['value']
 
-const period = ref<StatisticsPeriod>('current_month')
+const period = shallowRef<StatisticsPeriod>('current_month')
+const selectedTab = ref<PeriodTab>('current_month')
+const rangeEnd = ref(today())
+const rangeStart = ref(`${rangeEnd.value.slice(0, 7)}-01`)
+const rangeError = computed(() => {
+  if (!rangeStart.value || !rangeEnd.value) return '请选择起止日期'
+  if (rangeStart.value > rangeEnd.value) return '开始日期不能晚于结束日期'
+  if (Date.parse(rangeEnd.value) - Date.parse(rangeStart.value) >= 366 * 86400000) return '自定义统计最多支持 366 天'
+  return ''
+})
 const aiEnabled = ref(false)
 const detail = ref<Transaction | null>(null)
 onMounted(async () => {
@@ -369,10 +386,15 @@ const trendChartLabel = computed(() => {
 })
 
 function periodLabel(value: StatisticsPeriod): string {
+  if (typeof value !== 'string') return `${value.startDate} 至 ${value.endDate} `
   return periods.find(item => item.value === value)?.label ?? value
 }
 
 function trendConfig(value: StatisticsPeriod) {
+  if (typeof value !== 'string') {
+    const daily = Date.parse(value.endDate) - Date.parse(value.startDate) < 60 * 86400000
+    return { daily, months: value, title: `${periodLabel(value)}${daily ? '每日' : '每月'}趋势` }
+  }
   switch (value) {
     case 'current_month':
       return { daily: true, months: 0, title: '本月每日趋势' }
@@ -425,10 +447,18 @@ function selectCategorySlice(index: number | null): void {
   toggleCategorySelection(index === null ? null : categoryStats.value[index]?.categoryId ?? null)
 }
 
-function selectPeriod(value: StatisticsPeriod): void {
-  if (period.value === value) return
-  period.value = value
+function selectPeriod(value: PeriodTab): void {
+  if (selectedTab.value === value) return
+  selectedTab.value = value
   syncPeriodTabs()
+  if (value === 'custom') return
+  period.value = value
+  void loadAll()
+}
+
+function applyRange(): void {
+  if (rangeError.value) return
+  period.value = { startDate: rangeStart.value, endDate: rangeEnd.value }
   void loadAll()
 }
 
@@ -807,7 +837,7 @@ function categoryName(t: Transaction): string {
 @media (max-width: 820px) {
   .period-tabs {
     display: grid;
-    grid-template-columns: repeat(5, minmax(0, 1fr));
+    grid-template-columns: repeat(6, minmax(0, 1fr));
     width: 100%;
     min-width: 0;
     gap: 3px;
@@ -831,6 +861,16 @@ function categoryName(t: Transaction): string {
 }
 
 .period-tabs .t-tab, .period-tabs .t-tabs-pill { height: 44px; }
+.custom-range { display: flex; align-items: end; flex-wrap: wrap; gap: 12px; margin-bottom: 12px; }
+.custom-range label { font-size: 13px; color: var(--color-muted); min-width: 0; }
+.custom-range .input { min-height: 44px; min-width: 0; }
+.custom-range .button { background: var(--color-primary-text); }
+.range-error { color: var(--color-danger-text); margin: 0; align-self: center; font-size: 14px; }
+@media (max-width: 600px) {
+  .custom-range { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+  .custom-range .button, .range-error { grid-column: 1 / -1; }
+  .custom-range .input { padding-inline: 6px; }
+}
 @media (min-width: 821px) {
   .period-tabs { width: fit-content; max-width: 100%; }
 }

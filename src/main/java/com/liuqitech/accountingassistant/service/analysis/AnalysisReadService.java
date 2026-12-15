@@ -114,7 +114,7 @@ public class AnalysisReadService {
             .append(dim.idExpr).append(" AS row_id, ")
             .append(dim.labelExpr).append(" AS label, ")
             .append(dim.parentLabelExpr).append(" AS parent_label, ")
-            .append(metricAmountExpr(query)).append(" AS value, COUNT(*) AS cnt ")
+            .append(metricAmountExpr(query)).append(" AS metric_value, COUNT(*) AS cnt ")
             .append("FROM transactions t ").append(dim.join)
             .append("WHERE ");
         List<Object> params = new ArrayList<>(dim.joinParams);
@@ -330,7 +330,7 @@ public class AnalysisReadService {
         AnalysisSortDirection direction =
             query.sortDirection() == null ? AnalysisSortDirection.DESC : query.sortDirection();
         String dir = direction.name();
-        String primary = field == AnalysisSortField.DATE ? "label" : "value";
+        String primary = field == AnalysisSortField.DATE ? "label" : "metric_value";
         return "ORDER BY " + primary + " " + dir + ", label ASC ";
     }
 
@@ -348,7 +348,7 @@ public class AnalysisReadService {
             id,
             rs.getString("label"),
             rs.getString("parent_label"),
-            scale(rs.getBigDecimal("value")),
+            scale(rs.getBigDecimal("metric_value")),
             rs.getLong("cnt"));
     }
 

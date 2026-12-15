@@ -1,6 +1,7 @@
 package com.liuqitech.accountingassistant.service;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.liuqitech.accountingassistant.dto.ImportResult;
 import com.liuqitech.accountingassistant.dto.PageResponseDto;
@@ -11,6 +12,7 @@ import com.liuqitech.accountingassistant.dto.TransactionPageDto;
 import com.liuqitech.accountingassistant.dto.TransactionParseRequest;
 import com.liuqitech.accountingassistant.dto.TransactionParseResponse;
 import com.liuqitech.accountingassistant.dto.TransactionTotalsDto;
+import com.liuqitech.accountingassistant.dto.UndoImportResult;
 import com.liuqitech.accountingassistant.dto.UpdateTransactionRequest;
 import com.liuqitech.accountingassistant.entity.Account;
 import com.liuqitech.accountingassistant.entity.Category;
@@ -44,6 +46,7 @@ import org.springframework.data.jpa.domain.Specification;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.interceptor.TransactionAspectSupport;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.multipart.MultipartFile;
 
@@ -51,6 +54,7 @@ import java.io.IOException;
 import java.io.StringReader;
 import java.io.StringWriter;
 import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.nio.ByteBuffer;
 import java.nio.charset.CharacterCodingException;
 import java.nio.charset.Charset;
@@ -912,20 +916,41 @@ public class TransactionService {
         return importTransactionsFromCSV(ledgerId, username, file, null);
     }
 
+    @Transactional
+    public ImportResult importTransactionsFromCSV(Long ledgerId, String username, MultipartFile file, String batchId) {
+        return importTransactionsFromCSV(ledgerId, username, file, batchId, ImportMode.IMPORT, false, null);
+    }
+
+    /** 导入模式：旧客户端直接导入、核对预览（不落库）、确认预览结果。 */
+    public enum ImportMode { IMPORT, PREVIEW, CONFIRM }
+
     /**
      * 可重试的 CSV 导入：同一 batchId 再次提交时，只处理上次失败的行走完全一致，
      * 已成功的行直接跳过；行数、顺序或已成功行内容有变化则拒绝整批
      * （IMPORT_CONFLICT），避免重复入账。
+     *
+     * <p>新增行默认跳过疑似重复（同账本同日同内容的已有交易或本文件前文新增行），
+     * 除非显式允许重复。PREVIEW 会完整执行校验与计数，但在事务结束时整体回滚，
+     * 不产生任何持久化变更；CONFIRM 必须携带预览返回的令牌，防止预览后数据变化。
+     * 批次确认后写入撤销回执，可由 undoImport 仅撤销本次新增的交易。</p>
      */
     @Transactional
-    public ImportResult importTransactionsFromCSV(Long ledgerId, String username, MultipartFile file, String batchId) {
+    public ImportResult importTransactionsFromCSV(Long ledgerId, String username, MultipartFile file, String batchId,
+                                                  ImportMode mode, boolean allowDuplicates, String submittedPreviewToken) {
+        ImportMode importMode = mode == null ? ImportMode.IMPORT : mode;
+        boolean preview = importMode == ImportMode.PREVIEW;
+        boolean confirm = importMode == ImportMode.CONFIRM;
         logger.info("用户 {} 向账本 {} 导入交易记录 CSV{}", username, ledgerId,
                 batchId == null || batchId.isBlank() ? "" : "（批次 " + batchId + "）");
 
         ImportResult result = new ImportResult();
         List<ImportResult.ImportError> errors = new ArrayList<>();
-        int created = 0, updated = 0, skipped = 0;
+        List<ImportResult.ImportDuplicate> duplicates = new ArrayList<>();
+        int created = 0, updated = 0, skipped = 0, duplicateCount = 0;
         String batch = batchId == null ? "" : batchId.trim().toLowerCase(Locale.ROOT);
+        if ((preview || confirm) && batch.isEmpty()) {
+            throw new BusinessException("请提供导入批次");
+        }
         if (!batch.isEmpty() && !batch.matches("[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")) {
             throw new BusinessException("导入批次标识必须为UUID");
         }
@@ -946,6 +971,11 @@ public class TransactionService {
                 }
             }
         }
+
+        List<RowPlan> plan = new ArrayList<>();
+        List<CsvCreatedRow> changes = new ArrayList<>();
+        DuplicateIndex duplicateIndex = new DuplicateIndex();
+        Map<Long, Integer> newRows = new HashMap<>();
 
         String content = readCsvContent(file);
 
@@ -978,6 +1008,7 @@ public class TransactionService {
                 total++;
                 int rowNum = total + 1; // CSV 行号（含表头）
                 String hash = null;
+                RowPlan rowPlan = null;
                 if (receiptKey != null) {
                     if (!retry) {
                         hashes.add(null);
@@ -991,25 +1022,77 @@ public class TransactionService {
                     } catch (JsonProcessingException e) {
                         throw new IllegalStateException("无法计算 CSV 批次行指纹", e);
                     }
+                    rowPlan = new RowPlan(hash);
+                    plan.add(rowPlan);
                     String previous = hashes.get(total - 1);
                     if (previous != null) {
                         if (!previous.equals(hash)) {
                             throw importBatchChanged();
                         }
+                        rowPlan.action = "skip";
                         skipped++;
                         continue;
                     }
                 }
+                boolean wasUpdate = getCSVValue(record, "ID") != null;
                 try {
                     Transaction transaction = processCSVRecord(
                             ledgerId, username, record, rowNum, categoryIndex, tagCache, accountIdByName);
 
-                    if (transaction.getId() == null) {
-                        transactionRepository.save(transaction);
+                    String fingerprint = null;
+                    if (!allowDuplicates && !wasUpdate) {
+                        fingerprint = csvFingerprint(transaction);
+                        Long duplicateId = duplicateIndex.find(
+                                ledgerId, transaction.getTransactionDate(), fingerprint);
+                        if (duplicateId != null) {
+                            duplicateCount++;
+                            skipped++;
+                            if (duplicates.size() < 1000) {
+                                duplicates.add(new ImportResult.ImportDuplicate(
+                                        rowNum, duplicateId, newRows.getOrDefault(duplicateId, 0),
+                                        transaction.getTransactionDate().toString(),
+                                        formatImportAmount(transaction.getAmount()),
+                                        transaction.getDescription()));
+                            }
+                            if (rowPlan != null) {
+                                rowPlan.action = "duplicate";
+                                Integer sourceRow = newRows.get(duplicateId);
+                                if (sourceRow != null) {
+                                    // 本批次内新增行的数据库 id 在预览回滚后可能变化，
+                                    // 令牌改用稳定的文件行号标识重复来源。
+                                    rowPlan.sourceRow = sourceRow;
+                                } else {
+                                    rowPlan.id = duplicateId;
+                                }
+                            }
+                            continue;
+                        }
+                    }
+
+                    applyCSVRecordTags(transaction, ledgerId, username, record, tagCache);
+                    boolean isNew = transaction.getId() == null;
+                    Transaction saved = transactionRepository.saveAndFlush(transaction);
+                    if (isNew) {
                         created++;
+                        newRows.put(saved.getId(), rowNum);
+                        if (!batch.isEmpty()) {
+                            changes.add(new CsvCreatedRow(saved.getId(), saved.getVersion()));
+                        }
+                        if (!allowDuplicates) {
+                            duplicateIndex.remember(saved.getTransactionDate(),
+                                    fingerprint != null ? fingerprint : csvFingerprint(saved), saved.getId());
+                        }
+                        if (rowPlan != null) {
+                            rowPlan.action = "create";
+                        }
                     } else {
-                        transactionRepository.save(transaction);
                         updated++;
+                        duplicateIndex.clear();
+                        if (rowPlan != null) {
+                            rowPlan.action = "update";
+                            rowPlan.id = saved.getId();
+                            rowPlan.version = saved.getVersion();
+                        }
                     }
                     if (receiptKey != null) {
                         hashes.set(total - 1, hash);
@@ -1024,6 +1107,41 @@ public class TransactionService {
             if (receiptKey != null) {
                 if (hashes.size() != total) {
                     throw importBatchChanged();
+                }
+                if (preview || confirm) {
+                    String token = computePreviewToken(ledgerId, username, batch, allowDuplicates, plan);
+                    if (preview) {
+                        result.setPreviewToken(token);
+                        result.setTotalRows(total);
+                        result.setCreatedCount(created);
+                        result.setUpdatedCount(updated);
+                        result.setSkippedCount(skipped);
+                        result.setDuplicateCount(duplicateCount);
+                        result.setDuplicates(duplicates);
+                        result.setErrorCount(errors.size());
+                        result.setErrors(errors);
+                        logger.info("CSV 预览完成（未写入）: 总 {} 行, 新增 {}, 更新 {}, 跳过 {}, 重复 {}, 失败 {}",
+                                total, created, updated, skipped, duplicateCount, errors.size());
+                        TransactionAspectSupport.currentTransactionStatus().setRollbackOnly();
+                        return result;
+                    }
+                    if (!token.equals(submittedPreviewToken)) {
+                        throw new BusinessException("文件或账单已变动，本次未导入。请重新预览。", "IMPORT_CONFLICT");
+                    }
+                }
+                if (!changes.isEmpty()) {
+                    String undoId = UUID.randomUUID().toString();
+                    String changesJson;
+                    try {
+                        changesJson = objectMapper.writeValueAsString(changes);
+                    } catch (JsonProcessingException e) {
+                        throw new IllegalStateException("无法保存 CSV 导入撤销记录", e);
+                    }
+                    jdbc.update("INSERT INTO transaction_save_receipts "
+                                    + "(ledger_id, username, client_request_id, request_hash, response_json) "
+                                    + "VALUES (?, ?, ?, ?, ?)",
+                            ledgerId, username, "csv-undo:" + undoId, sha256Hex(changesJson), changesJson);
+                    result.setUndoId(undoId);
                 }
                 String json;
                 try {
@@ -1048,17 +1166,213 @@ public class TransactionService {
             result.setCreatedCount(created);
             result.setUpdatedCount(updated);
             result.setSkippedCount(skipped);
+            result.setDuplicateCount(duplicateCount);
+            result.setDuplicates(duplicates);
             result.setErrorCount(errors.size());
             result.setErrors(errors);
 
-            logger.info("导入完成: 总 {} 行, 新增 {}, 更新 {}, 跳过 {}, 失败 {}",
-                    total, created, updated, skipped, errors.size());
+            logger.info("导入完成: 总 {} 行, 新增 {}, 更新 {}, 跳过 {}, 重复 {}, 失败 {}",
+                    total, created, updated, skipped, duplicateCount, errors.size());
 
             return result;
 
         } catch (IOException e) {
             logger.error("解析CSV文件失败", e);
             throw new BusinessException("解析CSV文件失败: " + e.getMessage());
+        }
+    }
+
+    /**
+     * 撤销一次批次导入新增的交易（仅新增行，已更新的行保持原样）。
+     * 回执记录每笔新增交易的 id 与创建时版本；只要有一笔已被修改或删除就整批拒绝，
+     * 不产生部分撤销。成功后回执清空，重复调用返回 0。
+     */
+    @Transactional
+    public UndoImportResult undoImport(Long ledgerId, String username, String undoId) {
+        if (undoId == null || !undoId.matches(
+                "[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}")) {
+            throw new BusinessException("无效的导入撤销编号");
+        }
+        String receiptKey = "csv-undo:" + undoId;
+        List<String> payloads = jdbc.query(
+                "SELECT response_json FROM transaction_save_receipts "
+                        + "WHERE ledger_id = ? AND username = ? AND client_request_id = ?",
+                (rs, rowNum) -> rs.getString(1), ledgerId, username, receiptKey);
+        if (payloads.isEmpty() || payloads.get(0) == null) {
+            throw new ResourceNotFoundException("未找到可撤销的导入记录");
+        }
+        List<CsvCreatedRow> changes;
+        try {
+            changes = objectMapper.readValue(payloads.get(0), new TypeReference<List<CsvCreatedRow>>() {});
+        } catch (JsonProcessingException e) {
+            throw new IllegalStateException("无法读取 CSV 导入撤销记录", e);
+        }
+        for (CsvCreatedRow row : changes) {
+            Transaction transaction = row.getId() == null ? null
+                    : transactionRepository.findById(row.getId()).orElse(null);
+            if (transaction == null
+                    || !ledgerId.equals(transaction.getLedgerId())
+                    || transaction.getDeletedAt() != null
+                    || row.getVersion() == null
+                    || !row.getVersion().equals(transaction.getVersion())) {
+                throw new BusinessException(
+                        "新增交易已被修改或删除，本次未撤销任何交易。请在账单中逐笔核对。", "IMPORT_CONFLICT");
+            }
+            transaction.setDeletedAt(AppClock.now());
+            transactionRepository.saveAndFlush(transaction);
+        }
+        String empty = "[]";
+        jdbc.update("UPDATE transaction_save_receipts SET response_json = ?, request_hash = ? "
+                        + "WHERE ledger_id = ? AND username = ? AND client_request_id = ?",
+                empty, sha256Hex(empty), ledgerId, username, receiptKey);
+        logger.info("用户 {} 在账本 {} 撤销导入 {}：移入最近删除 {} 笔", username, ledgerId, undoId, changes.size());
+        return new UndoImportResult(changes.size());
+    }
+
+    private String computePreviewToken(Long ledgerId, String username, String batch,
+                                       boolean allowDuplicates, List<RowPlan> plan) {
+        List<Map<String, Object>> encodedPlan = new ArrayList<>();
+        for (RowPlan row : plan) {
+            Map<String, Object> entry = new LinkedHashMap<>();
+            entry.put("hash", row.hash);
+            entry.put("action", row.action == null ? "" : row.action);
+            entry.put("id", row.id == null ? 0L : row.id);
+            entry.put("version", row.version == null ? 0L : row.version);
+            entry.put("sourceRow", row.sourceRow == null ? 0 : row.sourceRow);
+            encodedPlan.add(entry);
+        }
+        List<Object> payload = new ArrayList<>();
+        payload.add(ledgerId);
+        payload.add(username);
+        payload.add(batch);
+        payload.add(allowDuplicates);
+        payload.add(encodedPlan);
+        try {
+            return sha256Hex(objectMapper.writeValueAsString(payload));
+        } catch (JsonProcessingException e) {
+            throw new IllegalStateException("无法计算 CSV 预览令牌", e);
+        }
+    }
+
+    /** 疑似重复指纹：同账本同日金额、分类、账户、类型、描述、原文、商户、备注、相关人员完全一致。 */
+    private String csvFingerprint(Transaction transaction) {
+        return csvFingerprint(
+                amountCents(transaction.getAmount()),
+                transaction.getCategoryId() == null ? 0L : transaction.getCategoryId(),
+                transaction.getAccountId() == null ? 0L : transaction.getAccountId(),
+                transaction.getCounterAccountId() == null ? 0L : transaction.getCounterAccountId(),
+                transaction.getType() == null ? "" : transaction.getType().name(),
+                transaction.getDescription(), transaction.getOriginalText(),
+                transaction.getParsedMerchant(), transaction.getNote(), transaction.getRelatedUser());
+    }
+
+    private String csvFingerprint(long amountCents, long categoryId, long accountId, long counterAccountId,
+                                  String type, String description, String originalText,
+                                  String parsedMerchant, String note, String relatedUser) {
+        List<Object> values = List.of(
+                amountCents, categoryId, accountId, counterAccountId, type,
+                nullToEmpty(description), nullToEmpty(originalText), nullToEmpty(parsedMerchant),
+                nullToEmpty(note), nullToEmpty(relatedUser));
+        try {
+            return sha256Hex(objectMapper.writeValueAsString(values));
+        } catch (JsonProcessingException e) {
+            throw new IllegalStateException("无法计算 CSV 行指纹", e);
+        }
+    }
+
+    private static long amountCents(BigDecimal amount) {
+        return amount == null ? 0L
+                : amount.setScale(2, RoundingMode.HALF_UP).movePointRight(2).longValueExact();
+    }
+
+    private static String nullToEmpty(String value) {
+        return value == null ? "" : value;
+    }
+
+    private static String formatImportAmount(BigDecimal amount) {
+        return amount == null ? "" : amount.setScale(2, RoundingMode.HALF_UP).toPlainString();
+    }
+
+    /** 按日缓存的已有交易指纹，用于在一次导入内查重；更新行成功后失效重建。 */
+    private final class DuplicateIndex {
+        private final Map<String, Map<String, Long>> matches = new HashMap<>();
+
+        Long find(Long ledgerId, LocalDate date, String fingerprint) {
+            String dayKey = date.toString();
+            Map<String, Long> day = matches.get(dayKey);
+            if (day == null) {
+                day = new HashMap<>();
+                Map<String, Long> currentDay = day;
+                jdbc.query("SELECT id, amount, category_id, account_id, counter_account_id, type, description, "
+                                + "original_text, parsed_merchant, note, related_user FROM transactions "
+                                + "WHERE ledger_id = ? AND deleted_at IS NULL AND transaction_date = ? "
+                                + "ORDER BY id DESC",
+                        (rs, rowNum) -> {
+                            currentDay.put(csvFingerprint(
+                                    amountCents(rs.getBigDecimal("amount")),
+                                    rs.getLong("category_id"),
+                                    rs.getLong("account_id"),
+                                    rs.getLong("counter_account_id"),
+                                    nullToEmpty(rs.getString("type")),
+                                    rs.getString("description"),
+                                    rs.getString("original_text"),
+                                    rs.getString("parsed_merchant"),
+                                    rs.getString("note"),
+                                    rs.getString("related_user")), rs.getLong("id"));
+                            return null;
+                        },
+                        ledgerId, dayKey);
+                matches.put(dayKey, day);
+            }
+            return day.get(fingerprint);
+        }
+
+        void remember(LocalDate date, String fingerprint, Long id) {
+            matches.computeIfAbsent(date.toString(), key -> new HashMap<>()).put(fingerprint, id);
+        }
+
+        void clear() {
+            matches.clear();
+        }
+    }
+
+    private static final class RowPlan {
+        private final String hash;
+        private String action = "";
+        private Long id;
+        private Long version;
+        private Integer sourceRow;
+
+        private RowPlan(String hash) {
+            this.hash = hash;
+        }
+    }
+
+    public static final class CsvCreatedRow {
+        private Long id;
+        private Long version;
+
+        public CsvCreatedRow() {}
+
+        public CsvCreatedRow(Long id, Long version) {
+            this.id = id;
+            this.version = version;
+        }
+
+        public Long getId() {
+            return id;
+        }
+
+        public void setId(Long id) {
+            this.id = id;
+        }
+
+        public Long getVersion() {
+            return version;
+        }
+
+        public void setVersion(Long version) {
+            this.version = version;
         }
     }
 
@@ -1219,17 +1533,6 @@ public class TransactionService {
             }
         }
 
-        // 6. 解析标签
-        String tagsStr = getCSVValue(record, "标签");
-        if (tagsStr != null) {
-            if (tagsStr.isEmpty()) {
-                transaction.setTags(new HashSet<>());
-            } else {
-                Set<Tag> tags = tagService.parseTags(ledgerId, username, tagsStr, tagCache);
-                transaction.setTags(tags);
-            }
-        }
-
         // 7. 解析账户（可选）：有值则按名关联，账户不存在时自动建为 OTHER 类型
         String accountName = getCSVValue(record, "账户");
         if (accountName != null) {
@@ -1247,6 +1550,20 @@ public class TransactionService {
         }
 
         return transaction;
+    }
+
+    /** 解析并关联 CSV 行的标签（放在查重之后，避免被跳过的重复行创建新标签）。 */
+    private void applyCSVRecordTags(Transaction transaction, Long ledgerId, String username,
+                                    CSVRecord record, Map<String, Tag> tagCache) {
+        String tagsStr = getCSVValue(record, "标签");
+        if (tagsStr != null) {
+            if (tagsStr.isEmpty()) {
+                transaction.setTags(new HashSet<>());
+            } else {
+                Set<Tag> tags = tagService.parseTags(ledgerId, username, tagsStr, tagCache);
+                transaction.setTags(tags);
+            }
+        }
     }
 
     /**

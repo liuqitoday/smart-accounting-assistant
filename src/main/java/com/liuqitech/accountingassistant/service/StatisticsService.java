@@ -18,6 +18,7 @@ import com.liuqitech.accountingassistant.enums.AnalysisSortDirection;
 import com.liuqitech.accountingassistant.enums.AnalysisSortField;
 import com.liuqitech.accountingassistant.enums.AnalysisTimeGrain;
 import com.liuqitech.accountingassistant.enums.TransactionType;
+import com.liuqitech.accountingassistant.exception.BusinessException;
 import com.liuqitech.accountingassistant.mapper.TransactionMapper;
 import com.liuqitech.accountingassistant.repository.TransactionRepository;
 import com.liuqitech.accountingassistant.service.analysis.AnalysisReadService;
@@ -59,13 +60,33 @@ public class StatisticsService {
     }
 
     /**
+     * 解析统计周期与可选的明确起止日期。custom 要求合法起止日期且至多覆盖 366 天。
+     */
+    public LocalDate[] resolveDateRange(String period, LocalDate startDate, LocalDate endDate) {
+        if (!"custom".equals(period)) {
+            return calculateDateRange(period);
+        }
+        if (startDate == null || endDate == null || startDate.isAfter(endDate)) {
+            throw new BusinessException("请明确有效的起止日期");
+        }
+        if (ChronoUnit.DAYS.between(startDate, endDate) >= 366 || startDate.getYear() < 2) {
+            throw new BusinessException("自定义统计最多支持 366 天，请调整日期");
+        }
+        return new LocalDate[]{startDate, endDate};
+    }
+
+    /**
      * 获取汇总数据（含上一同期环比）
      */
     public StatisticsSummaryDto getSummary(Long ledgerId, String period) {
         LocalDate[] dateRange = calculateDateRange(period);
-        LocalDate startDate = dateRange[0];
-        LocalDate endDate = dateRange[1];
+        return getSummary(ledgerId, dateRange[0], dateRange[1]);
+    }
 
+    /**
+     * 获取指定日期范围的汇总数据（自定义统计周期）
+     */
+    public StatisticsSummaryDto getSummary(Long ledgerId, LocalDate startDate, LocalDate endDate) {
         long durationDays = ChronoUnit.DAYS.between(startDate, endDate) + 1;
         LocalDate prevEnd = startDate.minusDays(1);
         LocalDate prevStart = prevEnd.minusDays(durationDays - 1);
@@ -98,8 +119,16 @@ public class StatisticsService {
      */
     public List<CategoryStatisticsDto> getByCategory(Long ledgerId, String period, TransactionType type) {
         LocalDate[] dateRange = calculateDateRange(period);
+        return getByCategory(ledgerId, dateRange[0], dateRange[1], type);
+    }
+
+    /**
+     * 获取指定日期范围的分类统计（自定义统计周期）
+     */
+    public List<CategoryStatisticsDto> getByCategory(Long ledgerId, LocalDate startDate, LocalDate endDate,
+                                                      TransactionType type) {
         AnalysisBreakdownFact fact = analysisReadService.breakdown(
-            ledgerId, breakdownQuery(type, dateRange[0], dateRange[1]));
+            ledgerId, breakdownQuery(type, startDate, endDate));
         List<CategoryStatisticsDto> statistics = new ArrayList<>();
         BigDecimal denominator = fact.denominator() == null ? BigDecimal.ZERO : fact.denominator();
         for (AnalysisBreakdownFact.Row row : fact.rows()) {
@@ -127,6 +156,13 @@ public class StatisticsService {
     public List<TrendDataDto> getMonthlyTrend(Long ledgerId, int months) {
         LocalDate endDate = AppClock.today();
         LocalDate startDate = endDate.minusMonths(months - 1).withDayOfMonth(1);
+        return getMonthlyTrend(ledgerId, startDate, endDate);
+    }
+
+    /**
+     * 获取指定日期范围的月度趋势（自定义统计周期）
+     */
+    public List<TrendDataDto> getMonthlyTrend(Long ledgerId, LocalDate startDate, LocalDate endDate) {
         return toTrendDtos(analysisReadService.trend(
             ledgerId, trendQuery(AnalysisTimeGrain.MONTH, startDate, endDate)));
     }
@@ -136,8 +172,15 @@ public class StatisticsService {
      */
     public List<TrendDataDto> getDailyTrend(Long ledgerId, String period) {
         LocalDate[] dateRange = calculateDateRange(period);
+        return getDailyTrend(ledgerId, dateRange[0], dateRange[1]);
+    }
+
+    /**
+     * 获取指定日期范围的日趋势（自定义统计周期）
+     */
+    public List<TrendDataDto> getDailyTrend(Long ledgerId, LocalDate startDate, LocalDate endDate) {
         return toTrendDtos(analysisReadService.trend(
-            ledgerId, trendQuery(AnalysisTimeGrain.DAY, dateRange[0], dateRange[1])));
+            ledgerId, trendQuery(AnalysisTimeGrain.DAY, startDate, endDate)));
     }
 
     /**
@@ -145,10 +188,17 @@ public class StatisticsService {
      */
     public List<TransactionDto> getTopExpenses(Long ledgerId, String period) {
         LocalDate[] dateRange = calculateDateRange(period);
+        return getTopExpenses(ledgerId, dateRange[0], dateRange[1]);
+    }
+
+    /**
+     * 获取指定日期范围内的大额支出排行（自定义统计周期）
+     */
+    public List<TransactionDto> getTopExpenses(Long ledgerId, LocalDate startDate, LocalDate endDate) {
         List<Transaction> transactions = transactionRepository.findTop5ByLedgerIdAndTypeAndTransactionDateBetweenOrderByAmountDesc(
                 ledgerId, TransactionType.EXPENSE.name(),
-                dateRange[0].format(DATE_FORMATTER),
-                dateRange[1].format(DATE_FORMATTER));
+                startDate.format(DATE_FORMATTER),
+                endDate.format(DATE_FORMATTER));
         return toDtoList(transactions);
     }
 

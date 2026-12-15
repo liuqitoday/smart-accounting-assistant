@@ -26,6 +26,7 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.security.test.context.support.WithMockUser;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
@@ -49,6 +50,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -293,6 +295,61 @@ class TransactionSaveSqliteIntegrationTest {
         assertThat(categories.findAnalysisOptions("按" + category.getName() + "统计", PageRequest.of(0, 100)))
                 .extracting(option -> option.getName())
                 .startsWith(category.getName());
+    }
+
+    @Test
+    void csvReviewPreviewConfirmDuplicateAndUndoWorkOnSqlite() throws Exception {
+        Category parent = categories.findById(categoryId).orElseThrow();
+        Category child = new Category();
+        child.setName("SQLite导入" + ledgerId);
+        child.setLevel(2);
+        child.setType(TransactionType.EXPENSE);
+        child.setParent(parent);
+        child = categories.saveAndFlush(child);
+        String header = "ID,交易日期,类型,金额,描述,原始文本,创建人,分类,父分类\n";
+        byte[] content = (header + ",2026-11-20,EXPENSE,20,午餐,午餐," + USER + ","
+                + child.getName() + "," + parent.getName() + "\n")
+                .getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        String batch = UUID.randomUUID().toString();
+        MockMultipartFile file = new MockMultipartFile("file", "transactions.csv", "text/csv", content);
+
+        String preview = mvc.perform(multipart("/api/transactions/import/preview")
+                        .file(file).param("batchId", batch).with(csrf()).header("X-Ledger-Id", ledgerId))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.createdCount").value(1))
+                .andExpect(jsonPath("$.data.previewToken").isNotEmpty())
+                .andReturn().getResponse().getContentAsString();
+        assertThat(countTransactions()).isZero();
+        String token = mapper.readTree(preview).path("data").path("previewToken").asText();
+
+        String confirmed = mvc.perform(multipart("/api/transactions/import/confirm")
+                        .file(file).param("batchId", batch).param("previewToken", token)
+                        .with(csrf()).header("X-Ledger-Id", ledgerId))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.createdCount").value(1))
+                .andExpect(jsonPath("$.data.undoId").isNotEmpty())
+                .andReturn().getResponse().getContentAsString();
+        assertThat(countTransactions()).isEqualTo(1);
+        String undoId = mapper.readTree(confirmed).path("data").path("undoId").asText();
+
+        // 再次导入同一内容的新批次：SQLite 上也能识别已有交易为疑似重复
+        mvc.perform(multipart("/api/transactions/import/preview")
+                        .file(file).param("batchId", UUID.randomUUID().toString())
+                        .with(csrf()).header("X-Ledger-Id", ledgerId))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.createdCount").value(0))
+                .andExpect(jsonPath("$.data.duplicateCount").value(1))
+                .andExpect(jsonPath("$.data.skippedCount").value(1));
+
+        mvc.perform(post("/api/transactions/import/undo")
+                        .with(csrf()).header("X-Ledger-Id", ledgerId)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"undoId\":\"" + undoId + "\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.undoneCount").value(1));
+        assertThat(jdbc.queryForObject(
+                "SELECT COUNT(*) FROM transactions WHERE ledger_id = ? AND deleted_at IS NULL",
+                Integer.class, ledgerId)).isZero();
     }
 
     private Account seededAccount(String name) {

@@ -118,6 +118,31 @@ describe('StatisticsView summary entry motion', () => {
 })
 
 describe('StatisticsView category chart selection', () => {
+  it('自定义日期仅在应用后统一更新图表与明细，长区间按月汇总', async () => {
+    const wrapper = mountView()
+    await flushPromises()
+    await wrapper.get('#period-tab-custom').trigger('click')
+    const [start, end] = wrapper.findAll('.custom-range input')
+    await start.setValue('2024-02-29')
+    await end.setValue('2024-02-28')
+    expect(wrapper.get('.custom-range button').attributes('disabled')).toBeDefined()
+    expect(api.summary).toHaveBeenCalledTimes(1)
+    const range = { startDate: '2024-02-29', endDate: '2024-03-01' }
+    api.summary.mockResolvedValue({ ...summary, periodStart: range.startDate, periodEnd: range.endDate })
+    await end.setValue(range.endDate)
+    await wrapper.get('.custom-range').trigger('submit')
+    await flushPromises()
+    expect(api.summary).toHaveBeenLastCalledWith(range)
+    expect(api.dailyTrend).toHaveBeenLastCalledWith(range)
+    expect(api.byCategory).toHaveBeenLastCalledWith(range, 'EXPENSE')
+    expect(api.topExpenses).toHaveBeenLastCalledWith(range)
+    expect(JSON.parse(wrapper.get('.category-link').attributes('data-target')).query).toMatchObject(range)
+    await end.setValue('2024-11-10')
+    await wrapper.get('.custom-range').trigger('submit')
+    await flushPromises()
+    expect(api.trend).toHaveBeenLastCalledWith({ ...range, endDate: '2024-11-10' })
+  })
+
   it('选择上月后分类明细与汇总使用相同日期范围', async () => {
     api.summary.mockResolvedValue({ ...summary, periodStart: '2026-10-01', periodEnd: '2026-10-31' })
     const wrapper = mountView()

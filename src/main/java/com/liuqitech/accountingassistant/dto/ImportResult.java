@@ -1,5 +1,7 @@
 package com.liuqitech.accountingassistant.dto;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
+
 import java.util.ArrayList;
 import java.util.List;
 
@@ -8,17 +10,41 @@ import java.util.List;
  */
 public class ImportResult {
 
+    /** 预览有效时返回的核对令牌，确认导入必须携带。 */
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    private String previewToken;
+    /** 确认导入后可用于撤销本次新增交易的编号。 */
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    private String undoId;
     private int totalRows;
     private int createdCount;
     private int updatedCount;
-    /** 同一批次重试时，已成功且内容未变的行数。 */
+    /** 同一批次重试时已成功且内容未变的行数，以及被判定为疑似重复而跳过的行数。 */
     private int skippedCount;
+    private int duplicateCount;
+    private List<ImportDuplicate> duplicates = new ArrayList<>();
     private int errorCount;
     private List<ImportError> errors = new ArrayList<>();
 
     public ImportResult() {}
 
     // Getters and Setters
+    public String getPreviewToken() {
+        return previewToken;
+    }
+
+    public void setPreviewToken(String previewToken) {
+        this.previewToken = previewToken;
+    }
+
+    public String getUndoId() {
+        return undoId;
+    }
+
+    public void setUndoId(String undoId) {
+        this.undoId = undoId;
+    }
+
     public int getTotalRows() {
         return totalRows;
     }
@@ -51,6 +77,22 @@ public class ImportResult {
         this.skippedCount = skippedCount;
     }
 
+    public int getDuplicateCount() {
+        return duplicateCount;
+    }
+
+    public void setDuplicateCount(int duplicateCount) {
+        this.duplicateCount = duplicateCount;
+    }
+
+    public List<ImportDuplicate> getDuplicates() {
+        return duplicates;
+    }
+
+    public void setDuplicates(List<ImportDuplicate> duplicates) {
+        this.duplicates = duplicates;
+    }
+
     public int getErrorCount() {
         return errorCount;
     }
@@ -65,6 +107,78 @@ public class ImportResult {
 
     public void setErrors(List<ImportError> errors) {
         this.errors = errors;
+    }
+
+    /**
+     * 疑似重复行详情
+     */
+    public static class ImportDuplicate {
+        private int row;
+        private Long transactionId;
+        private int sourceRow;
+        private String date;
+        private String amount;
+        private String description;
+
+        public ImportDuplicate() {}
+
+        public ImportDuplicate(int row, Long transactionId, int sourceRow, String date,
+                               String amount, String description) {
+            this.row = row;
+            this.transactionId = transactionId;
+            this.sourceRow = sourceRow;
+            this.date = date;
+            this.amount = amount;
+            this.description = description;
+        }
+
+        public int getRow() {
+            return row;
+        }
+
+        public void setRow(int row) {
+            this.row = row;
+        }
+
+        public Long getTransactionId() {
+            return transactionId;
+        }
+
+        public void setTransactionId(Long transactionId) {
+            this.transactionId = transactionId;
+        }
+
+        public int getSourceRow() {
+            return sourceRow;
+        }
+
+        public void setSourceRow(int sourceRow) {
+            this.sourceRow = sourceRow;
+        }
+
+        public String getDate() {
+            return date;
+        }
+
+        public void setDate(String date) {
+            this.date = date;
+        }
+
+        public String getAmount() {
+            return amount;
+        }
+
+        public void setAmount(String amount) {
+            this.amount = amount;
+        }
+
+        public String getDescription() {
+            return description;
+        }
+
+        public void setDescription(String description) {
+            this.description = description;
+        }
     }
 
     /**

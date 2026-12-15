@@ -7,6 +7,7 @@ describe('请求策略表', () => {
     expect(requestTimeoutMs('/api/transactions/parse-only')).toBe(150_000)
     expect(requestTimeoutMs('/api/analysis/chat')).toBe(150_000)
     expect(requestTimeoutMs('/api/transactions')).toBe(20_000)
+    expect(requestTimeoutMs('/api/transactions/import/confirm')).toBe(150_000)
   })
 
   it('认证、成员与 MCP 管理端点不进入缓存', () => {
@@ -40,6 +41,9 @@ describe('请求策略表', () => {
   it('认证/解析/问数不触发全局刷新，未知写操作刷新当前账本', () => {
     expect(mutationEffect('/api/auth/logout').skip).toBe(true)
     expect(mutationEffect('/api/transactions/parse-only').skip).toBe(true)
+    expect(mutationEffect('/api/transactions/import/preview').skip).toBe(true)
+    expect(mutationEffect('/api/transactions/import/confirm').prefixes).toContain('/api/tags')
+    expect(mutationEffect('/api/transactions/import/undo').prefixes).toContain('/api/statistics')
     expect(mutationEffect('/api/analysis/chat').skip).toBe(true)
     expect(mutationEffect('/api/ledgers/9')).toEqual({ skip: false, prefixes: [], flush: true })
   })
