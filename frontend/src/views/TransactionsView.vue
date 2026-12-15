@@ -150,10 +150,6 @@
                 <button class="button" type="button" @click="applyFilters">应用筛选</button>
                 <button class="button secondary" type="button" @click="resetFilters">清空条件</button>
               </div>
-              <div v-if="!inTrash" class="filter-actions mobile-only">
-                <button class="button ghost compact" type="button" :disabled="!ledger.canEdit.value" @click="openImportModal">导入 CSV</button>
-                <button class="button ghost compact" type="button" :disabled="exporting || showingPreviousQuery" @click="exportCsv">{{ exporting ? '导出中…' : '导出当前结果' }}</button>
-              </div>
             </div>
           </div>
         </div>
@@ -203,10 +199,14 @@
           @restore="restoreDeleted"
           @detail="detail = $event"
         />
-        <div v-if="!page.content.length" class="empty-state coins">{{ appliedFilterCount ? '没有符合条件的记录' : inTrash ? '没有已删除的账单' : '还没有账单，去记一笔吧' }}</div>
+        <div v-if="!page.content.length && !listError" class="empty-state coins">
+          <span>{{ appliedFilterCount ? '没有符合条件的记录' : inTrash ? '没有已删除的账单' : '这个账本还没有账单' }}</span>
+          <button v-if="appliedFilterCount" class="button secondary" type="button" @click="resetFilters">清空筛选</button>
+          <button v-else-if="!inTrash && ledger.canEdit.value" class="button" type="button" @click="openRecording('manual')">记第一笔</button>
+        </div>
       </div>
 
-      <div class="pagination">
+      <div v-if="page.totalPages > 1 || page.number > 0" class="pagination">
         <button class="button secondary compact" type="button" :disabled="loading || showingPreviousQuery || page.first" @click="paginate(page.number - 1)">上一页</button>
         <span class="muted-text">第 {{ page.number + 1 }} / {{ Math.max(page.totalPages, 1) }} 页，共 {{ page.totalElements }} 条</span>
         <button class="button secondary compact" type="button" :disabled="loading || showingPreviousQuery || page.last || page.totalPages === 0" @click="paginate(page.number + 1)">下一页</button>
@@ -337,6 +337,7 @@ import UiModal from '@/components/UiModal.vue'
 import { useConfirm } from '@/composables/useConfirm'
 import { useMessage } from '@/composables/useMessage'
 import { useLedgerStore } from '@/stores/ledger'
+import { openRecording } from '@/stores/recording'
 import type { AccountOption, Category, TransactionPage, Tag, Transaction, TransactionFilters, UpdateTransactionRequest } from '@/types'
 import { defaultAccountIcon, downloadBlob, formatMoney, today } from '@/utils/format'
 import { isModalScrollLocked } from '@/utils/modalScrollLock'
@@ -982,7 +983,7 @@ async function onRecurringGenerated(): Promise<void> {
 .quick-search { display: flex; align-items: center; gap: 8px; }
 .quick-search .button { white-space: nowrap; flex: none; min-height: 44px; }
 .quick-periods { display: flex; gap: 4px; flex-wrap: wrap; align-items: center; }
-.quick-periods button { min-height: 40px; padding: 0 12px; border: none; background: none; color: var(--color-muted); font-size: 14px; font-weight: 600; border-radius: 12px; }
+.quick-periods button { min-height: 40px; padding: 0 12px; border: none; background: none; color: var(--color-muted); font-size: 14px; font-weight: 600; border-radius: var(--radius-control); }
 .quick-periods [aria-pressed=true] { background: var(--color-surface); color: var(--color-primary-text); box-shadow: inset 0 0 0 1px var(--color-border); }
 .quick-periods button:hover { color: var(--color-primary-text); }
 .filter-accordion { min-width: 0; grid-template-columns: minmax(0, 1fr); gap: 6px; }
@@ -996,7 +997,8 @@ async function onRecurringGenerated(): Promise<void> {
 .flow-context { min-width: 0; }
 .flow-summary { margin: 2px 0 0; color: var(--color-muted); font-size: 14px; line-height: 20px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .results-list :deep(.flow-list:not(:empty)) + .empty-state { display: none; }
-.filter-count { padding: 2px 7px; border-radius: 999px; background: var(--color-primary-soft); color: var(--color-primary-text); font-size: 12px; white-space: nowrap; }
+.empty-state .button { display: flex; margin: 16px auto 0; }
+.filter-count { padding: 2px 5px; border-radius: 5px; background: var(--color-primary-soft); color: var(--color-primary-text); font-size: 12px; white-space: nowrap; }
 .filter-toggle, .flow-toolbar h2 { scroll-margin-top: 84px; }
 .transaction-skeleton { display: grid; gap: 12px; }
 .transaction-skeleton-row { display: grid; grid-template-columns: 40px minmax(0, 1fr) 62px; align-items: center; gap: 14px; padding: 20px 14px; background: var(--color-surface); border-radius: var(--radius-md); }
@@ -1143,18 +1145,16 @@ async function onRecurringGenerated(): Promise<void> {
 }
 
 @media (max-width: 820px) {
-  .import-export-btn {
-    display: none;
-  }
-
-  .transactions-view :deep(.page-header h1) { font-size: 21px; }
-  .transactions-view :deep(.page-actions .button) { font-size: 13px; padding-inline: 8px; }
+  .transactions-view :deep(.page-header > div:first-child) { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden; }
+  .transactions-view :deep(.page-actions:has(.import-export-btn)) { width: 100%; flex-wrap: wrap; }
+  .transactions-view :deep(.page-actions .button) { font-size: 13px; padding-inline: 5px; min-height: 44px; flex: 1 0 auto; }
   .transactions-view :deep(.page-actions svg), .filter-toggle svg { display: none; }
-  .transactions-view :deep(.page-header) { margin-bottom: 6px; }
+  .transactions-view :deep(.page-header) { margin-bottom: 4px; }
   .transactions-view { margin-top: -8px; }
   .quick-search { gap: 5px; }
-  .quick-search .button { padding-inline: 10px; gap: 4px; }
-  .quick-periods button { padding-inline: 8px; font-size: 13px; }
+  .quick-search .button { min-width: 60px; padding-inline: 10px; gap: 4px; }
+  .quick-search .button::after, .transactions-view :deep(.page-actions .button::after) { content: none; }
+  .quick-periods button { padding-inline: 8px; font-size: 13px; min-height: 44px; }
   .flow-toolbar { gap: 6px; }
   .flow-toolbar h2 { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden; }
   .flow-toolbar .button { padding-inline: 4px; }
@@ -1167,11 +1167,11 @@ async function onRecurringGenerated(): Promise<void> {
   .filter-bar .filter-select-control.has-value .select { padding-right: 60px; }
   .filter-bar .form-field { min-width: 0; }
   .filter-bar .form-field:has(input[type=date]) { grid-column: 1 / -1; }
-  .search-input-field { font-size: 15px; padding-left: 32px; padding-right: 26px; }
+  .search-input-field { font-size: 16px; padding-left: 32px; padding-right: 42px; }
   .search-input-field:placeholder-shown { padding-right: 6px; text-overflow: ellipsis; }
   .pagination { gap: 6px; justify-content: space-between; font-size: 13px; text-align: center; }
   .pagination .button { min-height: 44px; padding-inline: 9px; white-space: nowrap; }
-  .clear-search-btn { right: 0; }
+  .clear-search-btn { right: 0; width: 44px; height: 44px; }
 
   .filter-clear-btn {
     width: 40px;
@@ -1180,6 +1180,6 @@ async function onRecurringGenerated(): Promise<void> {
 }
 @media (max-width: 360px) {
   .transactions-view :deep(.cat-icon) { display: none; }
-  .quick-search .button { font-size: 13px; padding-inline: 8px; }
+  .quick-search .button { font-size: 13px; min-width: 54px; padding-inline: 8px; }
 }
 </style>

@@ -31,6 +31,7 @@ public class SchemaIndexInitializer implements CommandLineRunner {
     public void run(String... args) {
         createPersistentLoginsTable();
         createTransactionSaveReceipts();
+        createBudgetTables();
         createTransactionMutationSchema();
         createMcpTables();
         createUniqueIndexes();
@@ -86,10 +87,22 @@ public class SchemaIndexInitializer implements CommandLineRunner {
         // Fail startup if this table cannot be created: accepting unsafe retries is not a fallback.
         jdbc.execute("CREATE TABLE IF NOT EXISTS transaction_save_receipts ("
                 + "ledger_id BIGINT NOT NULL, username VARCHAR(50) NOT NULL, "
-                // CSV 批次回执使用 "csv:" + UUID 前缀，长度 40，故留出 64 位。
-                + "client_request_id VARCHAR(64) NOT NULL, request_hash VARCHAR(64) NOT NULL, "
+                // CSV 确认回执使用 "csv-confirm:" + 64 位预览令牌（76 字符），批次/撤销回执更短。
+                + "client_request_id VARCHAR(128) NOT NULL, request_hash VARCHAR(64) NOT NULL, "
                 + "response_json TEXT NOT NULL, created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP, "
                 + "PRIMARY KEY (ledger_id, username, client_request_id))");
+    }
+
+    private void createBudgetTables() {
+        // 预算表由 JdbcTemplate 直接维护（无 JPA 实体），SQLite 旧库与测试库均幂等补建。
+        jdbc.execute("CREATE TABLE IF NOT EXISTS monthly_budgets ("
+                + "ledger_id BIGINT NOT NULL, budget_month VARCHAR(7) NOT NULL, "
+                + "amount DECIMAL(15,2), version BIGINT NOT NULL, "
+                + "PRIMARY KEY (ledger_id, budget_month))");
+        jdbc.execute("CREATE TABLE IF NOT EXISTS category_budgets ("
+                + "ledger_id BIGINT NOT NULL, budget_month VARCHAR(7) NOT NULL, "
+                + "category_id BIGINT NOT NULL, amount DECIMAL(15,2) NOT NULL, "
+                + "PRIMARY KEY (ledger_id, budget_month, category_id))");
     }
 
     private void createUniqueIndexes() {

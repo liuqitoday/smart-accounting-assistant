@@ -11,7 +11,7 @@ vi.mock('@/api', () => ({
 }))
 vi.mock('vue-router', () => ({ useRoute: () => ({ query: {} }) }))
 const mounted: ReturnType<typeof mount>[] = []
-const stubs = { PageHeader: true, RouterLink: { template: '<a><slot /></a>' } }
+const stubs = { PageHeader: true, BudgetOverview: true, RouterLink: { template: '<a><slot /></a>' } }
 function render() { const wrapper = mount(DashboardView, { global: { stubs } }); mounted.push(wrapper); return wrapper }
 beforeEach(() => {
   vi.clearAllMocks()

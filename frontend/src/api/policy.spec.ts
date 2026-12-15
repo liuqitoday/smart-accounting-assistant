@@ -25,13 +25,13 @@ describe('请求策略表', () => {
   it('写操作按资源声明失效范围', () => {
     expect(mutationEffect('/api/transactions/save')).toEqual({
       skip: false,
-      prefixes: ['/api/transactions', '/api/statistics', '/api/accounts', '/api/analysis', '/api/recurring-bills'],
+      prefixes: ['/api/transactions', '/api/statistics', '/api/accounts', '/api/analysis', '/api/recurring-bills', '/api/budgets'],
       flush: false
     })
     expect(mutationEffect('/api/transfers').prefixes).toContain('/api/statistics')
     expect(mutationEffect('/api/recurring-bills/1')).toEqual({
       skip: false,
-      prefixes: ['/api/transactions', '/api/statistics', '/api/accounts', '/api/analysis', '/api/recurring-bills'],
+      prefixes: ['/api/transactions', '/api/statistics', '/api/accounts', '/api/analysis', '/api/recurring-bills', '/api/budgets'],
       flush: false
     })
     expect(mutationEffect('/api/accounts/default').prefixes).toEqual(['/api/accounts', '/api/statistics'])

@@ -3,6 +3,7 @@ package com.liuqitech.accountingassistant.service;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.liuqitech.accountingassistant.dto.ImportReceipt;
 import com.liuqitech.accountingassistant.dto.ImportResult;
 import com.liuqitech.accountingassistant.dto.PageResponseDto;
 import com.liuqitech.accountingassistant.dto.SaveTransactionRequest;
@@ -38,6 +39,7 @@ import org.apache.commons.csv.CSVRecord;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.dao.DataAccessException;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
@@ -972,12 +974,33 @@ public class TransactionService {
             }
         }
 
+        String confirmReceiptKey = null;
+        String confirmFingerprint = null;
+        byte[] contentBytes = null;
+        if (confirm) {
+            if (submittedPreviewToken == null || submittedPreviewToken.length() != 64) {
+                throw new BusinessException("请重新预览后再确认导入。", "IMPORT_CONFLICT");
+            }
+            contentBytes = readCsvBytes(file);
+            try {
+                confirmFingerprint = sha256Hex(objectMapper.writeValueAsString(
+                        List.of(batch, allowDuplicates, sha256Hex(contentBytes))));
+            } catch (JsonProcessingException e) {
+                throw new IllegalStateException("无法计算 CSV 确认指纹", e);
+            }
+            confirmReceiptKey = "csv-confirm:" + submittedPreviewToken;
+            ImportResult replayed = replayImport(ledgerId, username, confirmReceiptKey, confirmFingerprint);
+            if (replayed != null) {
+                return replayed;
+            }
+        }
+
         List<RowPlan> plan = new ArrayList<>();
         List<CsvCreatedRow> changes = new ArrayList<>();
         DuplicateIndex duplicateIndex = new DuplicateIndex();
         Map<Long, Integer> newRows = new HashMap<>();
 
-        String content = readCsvContent(file);
+        String content = decodeCsvContent(contentBytes != null ? contentBytes : readCsvBytes(file));
 
         // 使用 Apache Commons CSV 解析
         try (CSVParser csvParser = CSVParser.parse(new StringReader(content),
@@ -1104,6 +1127,15 @@ public class TransactionService {
                 }
             }
 
+            result.setTotalRows(total);
+            result.setCreatedCount(created);
+            result.setUpdatedCount(updated);
+            result.setSkippedCount(skipped);
+            result.setDuplicateCount(duplicateCount);
+            result.setDuplicates(duplicates);
+            result.setErrorCount(errors.size());
+            result.setErrors(errors);
+
             if (receiptKey != null) {
                 if (hashes.size() != total) {
                     throw importBatchChanged();
@@ -1112,14 +1144,6 @@ public class TransactionService {
                     String token = computePreviewToken(ledgerId, username, batch, allowDuplicates, plan);
                     if (preview) {
                         result.setPreviewToken(token);
-                        result.setTotalRows(total);
-                        result.setCreatedCount(created);
-                        result.setUpdatedCount(updated);
-                        result.setSkippedCount(skipped);
-                        result.setDuplicateCount(duplicateCount);
-                        result.setDuplicates(duplicates);
-                        result.setErrorCount(errors.size());
-                        result.setErrors(errors);
                         logger.info("CSV 预览完成（未写入）: 总 {} 行, 新增 {}, 更新 {}, 跳过 {}, 重复 {}, 失败 {}",
                                 total, created, updated, skipped, duplicateCount, errors.size());
                         TransactionAspectSupport.currentTransactionStatus().setRollbackOnly();
@@ -1143,6 +1167,22 @@ public class TransactionService {
                             ledgerId, username, "csv-undo:" + undoId, sha256Hex(changesJson), changesJson);
                     result.setUndoId(undoId);
                 }
+                if (confirm) {
+                    result.setReceiptId(submittedPreviewToken);
+                    result.setBatchId(batch);
+                    result.setImportedAt(AppClock.now().format(
+                            DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss")));
+                    String payload;
+                    try {
+                        payload = objectMapper.writeValueAsString(result);
+                    } catch (JsonProcessingException e) {
+                        throw new IllegalStateException("无法保存 CSV 导入确认回执", e);
+                    }
+                    jdbc.update("INSERT INTO transaction_save_receipts "
+                                    + "(ledger_id, username, client_request_id, request_hash, response_json) "
+                                    + "VALUES (?, ?, ?, ?, ?)",
+                            ledgerId, username, confirmReceiptKey, confirmFingerprint, payload);
+                }
                 String json;
                 try {
                     json = objectMapper.writeValueAsString(hashes);
@@ -1161,15 +1201,6 @@ public class TransactionService {
                             ledgerId, username, receiptKey, hash, json);
                 }
             }
-
-            result.setTotalRows(total);
-            result.setCreatedCount(created);
-            result.setUpdatedCount(updated);
-            result.setSkippedCount(skipped);
-            result.setDuplicateCount(duplicateCount);
-            result.setDuplicates(duplicates);
-            result.setErrorCount(errors.size());
-            result.setErrors(errors);
 
             logger.info("导入完成: 总 {} 行, 新增 {}, 更新 {}, 跳过 {}, 重复 {}, 失败 {}",
                     total, created, updated, skipped, duplicateCount, errors.size());
@@ -1227,6 +1258,92 @@ public class TransactionService {
                 empty, sha256Hex(empty), ledgerId, username, receiptKey);
         logger.info("用户 {} 在账本 {} 撤销导入 {}：移入最近删除 {} 笔", username, ledgerId, undoId, changes.size());
         return new UndoImportResult(changes.size());
+    }
+
+    /**
+     * 当前用户在本账本最近 10 次已确认的 CSV 导入回执（仅本人可见，按最新在前）。
+     */
+    @Transactional(readOnly = true)
+    public List<ImportReceipt> getImportHistory(Long ledgerId, String username) {
+        String order = isSqlite() ? " ORDER BY rowid DESC" : " ORDER BY created_at DESC";
+        List<String> payloads = jdbc.query(
+                "SELECT response_json FROM transaction_save_receipts "
+                        + "WHERE ledger_id = ? AND username = ? AND client_request_id LIKE 'csv-confirm:%'"
+                        + order + " LIMIT 10",
+                (rs, rowNum) -> rs.getString(1), ledgerId, username);
+        List<ImportReceipt> history = new ArrayList<>();
+        for (String payload : payloads) {
+            ImportResult stored = readImportResult(payload);
+            ImportReceipt receipt = new ImportReceipt();
+            receipt.setReceiptId(stored.getReceiptId());
+            receipt.setBatchId(stored.getBatchId());
+            receipt.setImportedAt(stored.getImportedAt());
+            receipt.setTotalRows(stored.getTotalRows());
+            receipt.setCreatedCount(stored.getCreatedCount());
+            receipt.setUpdatedCount(stored.getUpdatedCount());
+            receipt.setSkippedCount(stored.getSkippedCount());
+            receipt.setDuplicateCount(stored.getDuplicateCount());
+            receipt.setErrorCount(stored.getErrorCount());
+            if (isImportUndone(ledgerId, username, stored.getUndoId())) {
+                receipt.setUndone(true);
+            } else {
+                receipt.setUndoId(stored.getUndoId());
+            }
+            history.add(receipt);
+        }
+        return history;
+    }
+
+    /**
+     * 确认请求重放：同一预览令牌 + 相同批次/查重策略/文件内容返回原确认结果；
+     * 内容不同则拒绝，避免网络重试造成误判或重复写入。
+     */
+    private ImportResult replayImport(Long ledgerId, String username, String receiptKey, String fingerprint) {
+        List<String[]> rows = jdbc.query(
+                "SELECT request_hash, response_json FROM transaction_save_receipts "
+                        + "WHERE ledger_id = ? AND username = ? AND client_request_id = ?",
+                (rs, rowNum) -> new String[]{rs.getString(1), rs.getString(2)},
+                ledgerId, username, receiptKey);
+        if (rows.isEmpty()) {
+            return null;
+        }
+        if (!fingerprint.equals(rows.get(0)[0])) {
+            throw new BusinessException("确认内容与原批次不符，请重新预览。", "IMPORT_CONFLICT");
+        }
+        ImportResult stored = readImportResult(rows.get(0)[1]);
+        if (isImportUndone(ledgerId, username, stored.getUndoId())) {
+            stored.setUndoId(null);
+            stored.setUndone(true);
+        }
+        return stored;
+    }
+
+    private ImportResult readImportResult(String payload) {
+        try {
+            return objectMapper.readValue(payload, ImportResult.class);
+        } catch (JsonProcessingException e) {
+            throw new IllegalStateException("无法读取 CSV 导入确认回执", e);
+        }
+    }
+
+    private boolean isImportUndone(Long ledgerId, String username, String undoId) {
+        if (undoId == null || undoId.isBlank()) {
+            return false;
+        }
+        List<String> payloads = jdbc.query(
+                "SELECT response_json FROM transaction_save_receipts "
+                        + "WHERE ledger_id = ? AND username = ? AND client_request_id = ?",
+                (rs, rowNum) -> rs.getString(1), ledgerId, username, "csv-undo:" + undoId);
+        return !payloads.isEmpty() && payloads.get(0) != null && "[]".equals(payloads.get(0).trim());
+    }
+
+    private boolean isSqlite() {
+        try {
+            jdbc.queryForObject("SELECT sqlite_version()", String.class);
+            return true;
+        } catch (DataAccessException e) {
+            return false;
+        }
     }
 
     private String computePreviewToken(Long ledgerId, String username, String batch,
@@ -1383,28 +1500,33 @@ public class TransactionService {
     }
 
     private static String sha256Hex(String value) {
+        return sha256Hex(value.getBytes(StandardCharsets.UTF_8));
+    }
+
+    private static String sha256Hex(byte[] data) {
         try {
             return HexFormat.of().formatHex(
-                    MessageDigest.getInstance("SHA-256").digest(value.getBytes(StandardCharsets.UTF_8)));
+                    MessageDigest.getInstance("SHA-256").digest(data));
         } catch (NoSuchAlgorithmException impossible) {
             throw new IllegalStateException("SHA-256 is unavailable", impossible);
         }
     }
 
-    /**
-     * 读取并解码 CSV 文件内容：带 UTF-8 BOM 时按 UTF-8；否则先按 UTF-8 严格解码
-     * （CodingErrorAction.REPORT），失败回退 GBK 严格解码。两者都失败宁可报错，
-     * 也不把替换字符（乱码）静默写进数据库。
-     */
-    private String readCsvContent(MultipartFile file) {
-        byte[] bytes;
+    private byte[] readCsvBytes(MultipartFile file) {
         try {
-            bytes = file.getBytes();
+            return file.getBytes();
         } catch (IOException e) {
             logger.error("读取CSV文件失败", e);
             throw new BusinessException("读取CSV文件失败: " + e.getMessage());
         }
+    }
 
+    /**
+     * 解码 CSV 文件内容：带 UTF-8 BOM 时按 UTF-8；否则先按 UTF-8 严格解码
+     * （CodingErrorAction.REPORT），失败回退 GBK 严格解码。两者都失败宁可报错，
+     * 也不把替换字符（乱码）静默写进数据库。
+     */
+    private String decodeCsvContent(byte[] bytes) {
         boolean hasUtf8Bom = bytes.length >= 3
                 && (bytes[0] & 0xFF) == 0xEF && (bytes[1] & 0xFF) == 0xBB && (bytes[2] & 0xFF) == 0xBF;
         if (hasUtf8Bom) {

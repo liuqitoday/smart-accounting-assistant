@@ -3,6 +3,7 @@ package com.liuqitech.accountingassistant.controller;
 import com.liuqitech.accountingassistant.dto.ApiResponse;
 import com.liuqitech.accountingassistant.dto.ImportResult;
 import com.liuqitech.accountingassistant.dto.ImageTransactionParseResponse;
+import com.liuqitech.accountingassistant.dto.ImportReceipt;
 import com.liuqitech.accountingassistant.dto.TransactionCapabilities;
 import com.liuqitech.accountingassistant.dto.SaveTransactionRequest;
 import com.liuqitech.accountingassistant.dto.TransactionDto;
@@ -331,6 +332,16 @@ public class TransactionController {
                                                    @RequestParam(value = "previewToken", required = false) String previewToken,
                                                    HttpServletRequest request) {
         return importCsv(file, batchId, duplicatePolicy, TransactionService.ImportMode.CONFIRM, previewToken, request);
+    }
+
+    /**
+     * 当前用户在本账本最近 10 次已确认的 CSV 导入回执（供响应丢失后核对与继续撤销）
+     */
+    @GetMapping("/import/history")
+    public ApiResponse<List<ImportReceipt>> importHistory(HttpServletRequest request) {
+        Long ledgerId = LedgerContext.ledgerId(request);
+        String username = LedgerContext.username(request);
+        return ApiResponse.success(transactionService.getImportHistory(ledgerId, username));
     }
 
     /**

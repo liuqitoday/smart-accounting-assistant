@@ -173,16 +173,17 @@ const displayText = computed(() => {
   return cat.parentName ? `${cat.parentName} / ${cat.name}` : cat.name
 })
 
+const categoryAliases: Record<string, string> = { 午餐: '中餐', 午饭: '中餐', 中饭: '中餐', 早饭: '早餐', 晚饭: '晚餐' }
 const filteredCategories = computed(() => {
   if (!searchQuery.value.trim()) {
     return props.categories
   }
 
-  const query = searchQuery.value.toLowerCase()
+  const query = searchQuery.value.trim().toLowerCase()
   return props.categories.filter(cat => {
     const nameMatch = cat.name.toLowerCase().includes(query)
     const parentMatch = cat.parentName?.toLowerCase().includes(query)
-    return nameMatch || parentMatch
+    return nameMatch || parentMatch || categoryAliases[query] === cat.name
   })
 })
 
@@ -363,16 +364,18 @@ function updateDropdownPosition(): void {
   const rem = parseFloat(window.getComputedStyle(document.documentElement).fontSize) || 16
   const preferredHeight = 24 * rem
   const above = availableBelow < preferredHeight && availableAbove > availableBelow
+  const overlay = props.contextLabel && Math.max(availableAbove, availableBelow) < 300 && window.matchMedia('(max-width: 820px)').matches
+  const height = Math.min(preferredHeight, overlay ? visibleBottom - visibleTop : above ? availableAbove : availableBelow)
   const width = Math.max(0, Math.min(Math.max(rect.width, 320), right - left - edge * 2))
   const dropdownLeft = Math.max(left + edge, Math.min(rect.left, right - edge - width))
 
   dropdownPlacement.value = above ? 'above' : 'below'
   dropdownStyle.value = {
-    maxHeight: `${Math.min(preferredHeight, above ? availableAbove : availableBelow)}px`,
+    maxHeight: `${height}px`,
     width: `${width}px`,
     left: `${dropdownLeft - rect.left}px`,
-    top: above ? 'auto' : `${belowTop - rect.top}px`,
-    bottom: above ? `${rect.bottom - aboveBottom}px` : 'auto'
+    top: overlay ? `${visibleTop + (visibleBottom - visibleTop - height) / 2 - rect.top}px` : above ? 'auto' : `${belowTop - rect.top}px`,
+    bottom: !overlay && above ? `${rect.bottom - aboveBottom}px` : 'auto'
   }
 }
 

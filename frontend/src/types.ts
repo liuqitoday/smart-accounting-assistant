@@ -271,6 +271,35 @@ export interface TransactionFilters {
   sort?: string
 }
 
+export interface BudgetProgress {
+  amount: string
+  spent: string
+  pending: string
+  remaining: string
+  daily: string
+  percent: number
+}
+
+export interface MonthlyBudget {
+  month: string
+  previousMonth: string
+  today: string
+  endDate: string
+  daysLeft: number
+  version: number
+  hasPrevious: boolean
+  total: BudgetProgress | null
+  categories: Array<BudgetProgress & { categoryId: number; name: string }>
+}
+
+export interface BudgetUpdate {
+  month: string
+  expectedVersion: number
+  total?: string
+  categories?: Array<{ categoryId: number; amount: string }>
+  clear?: boolean
+}
+
 export interface StatisticsSummary {
   totalIncome: number | string
   totalExpense: number | string
@@ -308,6 +337,10 @@ export interface TrendData {
 
 export interface ImportResult {
   previewToken?: string
+  receiptId?: string
+  batchId?: string
+  importedAt?: string
+  undone?: boolean
   undoId?: string
   totalRows: number
   createdCount: number
@@ -329,6 +362,8 @@ export interface ImportResult {
     message: string
   }>
 }
+
+export type ImportReceipt = Omit<ImportResult, 'duplicates' | 'errors'>
 
 export interface AnalysisMessage {
   id: number

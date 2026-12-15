@@ -142,7 +142,7 @@ const statusNote = computed(() => {
 .follow-up {
   padding: 6px 12px;
   border: 1px solid var(--color-border);
-  border-radius: 999px;
+  border-radius: var(--radius-control);
   background: var(--color-surface);
   color: var(--color-text);
   font-size: 13px;

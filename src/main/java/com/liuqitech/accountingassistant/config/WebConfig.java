@@ -28,6 +28,7 @@ public class WebConfig implements WebMvcConfigurer {
         //    /api/ledgers/** 不挂此拦截器（其按路径 {id} 自行鉴权）；/api/categories/** 为全局数据。
         registry.addInterceptor(ledgerContextInterceptor)
                 .addPathPatterns("/api/transactions/**", "/api/transfers/**", "/api/tags/**",
-                        "/api/statistics/**", "/api/accounts/**", "/api/recurring-bills/**", "/api/analysis/**");
+                        "/api/statistics/**", "/api/accounts/**", "/api/recurring-bills/**", "/api/analysis/**",
+                        "/api/budgets/**");
     }
 }

@@ -12,7 +12,7 @@ export const DEFAULT_REQUEST_TIMEOUT_MS = 20_000
 const LONG_RUNNING_PATHS = /\/parse-|\/analysis\/chat|\/transactions\/import/
 
 /** 认证与 MCP 管理端点结果随权限变化，永远不进入查询缓存。 */
-const UNCACHEABLE_PATHS = /\/auth\/|\/members|\/api\/mcp\//
+const UNCACHEABLE_PATHS = /\/auth\/|\/members|\/api\/mcp\/|\/transactions\/import\/history/
 
 const CACHE_TTL_MS = 30_000
 const STABLE_REFERENCE_TTL_MS = 5 * 60_000
@@ -49,7 +49,7 @@ export interface MutationEffect {
   flush: boolean
 }
 
-const transactionPrefixes = ['/api/transactions', '/api/statistics', '/api/accounts', '/api/analysis', '/api/recurring-bills']
+const transactionPrefixes = ['/api/transactions', '/api/statistics', '/api/accounts', '/api/analysis', '/api/recurring-bills', '/api/budgets']
 const accountPrefixes = ['/api/accounts', '/api/statistics']
 const tagPrefixes = ['/api/tags', '/api/transactions', '/api/recurring-bills']
 
@@ -65,6 +65,10 @@ const MUTATION_EFFECTS: Array<{ matches: (path: string) => boolean; effect: Muta
   {
     matches: path => /^\/api\/(transactions|transfers|recurring-bills)/.test(path),
     effect: { skip: false, prefixes: transactionPrefixes, flush: false }
+  },
+  {
+    matches: path => path === '/api/budgets',
+    effect: { skip: false, prefixes: ['/api/budgets'], flush: false }
   },
   {
     matches: path => path.startsWith('/api/accounts'),

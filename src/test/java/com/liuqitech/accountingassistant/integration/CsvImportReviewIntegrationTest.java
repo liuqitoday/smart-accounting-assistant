@@ -34,6 +34,7 @@ import java.util.UUID;
 
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.user;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -139,20 +140,22 @@ class CsvImportReviewIntegrationTest {
                 .andReturn().getResponse().getContentAsString();
         String undoId = com.jayway.jsonpath.JsonPath.read(confirmedBody, "$.data.undoId");
         org.assertj.core.api.Assertions.assertThat(undoId).isNotBlank();
-        assertThatLedgerCounts(2, 0, 1, 2);
+        assertThatLedgerCounts(2, 0, 1, 3);
 
-        // 重复确认同一个过期预览令牌不能再次写入
+        // 确认响应丢失后重试同一确认：重放原回执（同一 undoId）且不重复写入
         uploadCsv("/confirm", content, Map.of("batchId", batchId, "previewToken", previewToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.undoId").value(undoId))
+                .andExpect(jsonPath("$.data.createdCount").value(2))
+                .andExpect(jsonPath("$.data.receiptId").value(previewToken));
+        assertThatLedgerCounts(2, 0, 1, 3);
+        uploadCsv("/confirm", content.replace("晚餐", "早餐"), Map.of("batchId", batchId,
+                "previewToken", previewToken))
                 .andExpect(status().isConflict())
-                .andExpect(jsonPath("$.errorCode").value("IMPORT_CONFLICT"));
-        assertThatLedgerCounts(2, 0, 1, 2);
+                .andExpect(jsonPath("$.errorCode").value("IMPORT_CONFLICT"))
+                .andExpect(jsonPath("$.message").value("确认内容与原批次不符，请重新预览。"));
 
-        // 其他账本找不到撤销记录
-        Ledger other = ledgerRepository.save(new Ledger("CSV其他账本", USERNAME));
-        ledgerMemberRepository.save(new LedgerMember(other.getId(), USERNAME, LedgerRole.OWNER));
-        undo(other.getId(), undoId, USERNAME).andExpect(status().isNotFound());
-
-        // 只读成员不能撤销
+        // 只读成员不能撤销，且只能看到自己的导入记录
         String viewer = "csv_viewer_" + ledgerId;
         User viewerUser = new User();
         viewerUser.setUsername(viewer);
@@ -160,7 +163,30 @@ class CsvImportReviewIntegrationTest {
         viewerUser.setDefaultLedgerId(ledgerId);
         userRepository.save(viewerUser);
         ledgerMemberRepository.save(new LedgerMember(ledgerId, viewer, LedgerRole.VIEWER));
+        mockMvc.perform(get("/api/transactions/import/history")
+                        .with(user(USERNAME))
+                        .header("X-Ledger-Id", ledgerId))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.length()").value(1))
+                .andExpect(jsonPath("$.data[0].receiptId").value(previewToken))
+                .andExpect(jsonPath("$.data[0].undoId").value(undoId))
+                .andExpect(jsonPath("$.data[0].importedAt").isNotEmpty())
+                .andExpect(jsonPath("$.data[0].createdCount").value(2))
+                .andExpect(jsonPath("$.data[0].duplicateCount").value(1))
+                .andExpect(jsonPath("$.data[0].errorCount").value(1))
+                .andExpect(jsonPath("$.data[0].duplicates").doesNotExist())
+                .andExpect(jsonPath("$.data[0].errors").doesNotExist());
+        mockMvc.perform(get("/api/transactions/import/history")
+                        .with(user(viewer))
+                        .header("X-Ledger-Id", ledgerId))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.length()").value(0));
         undo(ledgerId, undoId, viewer).andExpect(status().isForbidden());
+
+        // 其他账本找不到撤销记录
+        Ledger other = ledgerRepository.save(new Ledger("CSV其他账本", USERNAME));
+        ledgerMemberRepository.save(new LedgerMember(other.getId(), USERNAME, LedgerRole.OWNER));
+        undo(other.getId(), undoId, USERNAME).andExpect(status().isNotFound());
 
         // 只要新增交易被修改，整批拒绝撤销，不产生部分撤销
         Long newest = jdbc.queryForObject(
@@ -170,7 +196,7 @@ class CsvImportReviewIntegrationTest {
         undo(ledgerId, undoId, USERNAME)
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.errorCode").value("IMPORT_CONFLICT"));
-        assertThatLedgerCounts(2, 0, 1, 2);
+        assertThatLedgerCounts(2, 0, 1, 3);
     }
 
     @Test
@@ -221,6 +247,18 @@ class CsvImportReviewIntegrationTest {
         undo(ledgerId, undoId, USERNAME)
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.undoneCount").value(0));
+
+        // 已撤销的确认重放时不再提供撤销入口
+        uploadCsv("/confirm", content, Map.of("batchId", batchId, "previewToken", freshToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.undone").value(true))
+                .andExpect(jsonPath("$.data.undoId").doesNotExist());
+        mockMvc.perform(get("/api/transactions/import/history")
+                        .with(user(USERNAME))
+                        .header("X-Ledger-Id", ledgerId))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data[0].undone").value(true))
+                .andExpect(jsonPath("$.data[0].undoId").doesNotExist());
 
         org.assertj.core.api.Assertions.assertThat(activeTransactionCount()).isEqualTo(1);
         BigDecimal sum = jdbc.queryForObject(

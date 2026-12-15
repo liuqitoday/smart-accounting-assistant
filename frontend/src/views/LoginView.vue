@@ -5,7 +5,7 @@
         <span class="auth-logo"><Wallet /></span>
         <div>
           <h1>记账助手</h1>
-          <p>一句话记账,AI 帮你分好类。</p>
+          <p>记下每笔收支，随时查看预算。</p>
         </div>
       </div>
 
@@ -55,6 +55,7 @@ import { useMessage } from '@/composables/useMessage'
 import { useAuthStore } from '@/stores/auth'
 import { useLedgerStore } from '@/stores/ledger'
 import { useSlidingTabs } from '@/utils/slidingTabs'
+import { loginDestination } from '@/utils/loginDestination'
 
 const router = useRouter()
 const auth = useAuthStore()
@@ -94,7 +95,7 @@ async function submit(): Promise<void> {
     }
     ledger.reset()
     await ledger.load()
-    await router.replace({ name: ledger.state.ledgers.length ? 'dashboard' : 'ledgers' })
+    await router.replace(ledger.state.ledgers.length ? loginDestination(router, router.currentRoute.value.query.redirect) : { name: 'ledgers' })
   } catch (error) {
     if (error instanceof ApiError) show('error', error.message || '操作失败，请稍后重试')
     else showError(error)
@@ -171,7 +172,7 @@ async function submit(): Promise<void> {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 6px;
-  border-radius: 999px;
+  border-radius: 13px;
   background: var(--color-surface-soft);
   padding: 5px;
   margin-bottom: 18px;
@@ -179,17 +180,17 @@ async function submit(): Promise<void> {
 
 .auth-tabs button {
   border: none;
-  border-radius: 999px;
+  border-radius: var(--radius-control);
   background: transparent;
   color: var(--color-muted);
   font-weight: 800;
-  height: 34px;
+  height: 44px;
   padding: 6px 14px;
 }
 
 .auth-tabs .t-tabs-pill {
   top: 5px;
-  height: 34px;
+  height: 44px;
   box-shadow: 0 1px 8px rgba(141, 98, 44, 0.14);
 }
 

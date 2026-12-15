@@ -6,14 +6,17 @@ import type {
   AnalysisChatResponse,
   AnalysisMessage,
   AuthResponse,
+  BudgetUpdate,
   Category,
   CategoryStatistic,
   GenerateRecurringBillsResult,
+  ImportReceipt,
   ImportResult,
   ImageTransactionParseResponse,
   Ledger,
   LedgerMember,
   LedgerRole,
+  MonthlyBudget,
   PageResponse,
   RecurringBill,
   SaveTransactionRequest,
@@ -84,6 +87,15 @@ export const ledgerApi = {
   }
 }
 
+export const budgetsApi = {
+  get(month?: string) {
+    return get<MonthlyBudget>('/api/budgets', { month }, { force: true })
+  },
+  save(input: BudgetUpdate) {
+    return put<{ version: number }>('/api/budgets', input)
+  }
+}
+
 export const categoriesApi = {
   list(type?: TransactionType | '') {
     return get<Category[]>('/api/categories', { type })
@@ -131,6 +143,9 @@ export const transactionsApi = {
   async export(filters: TransactionFilters = {}) {
     const response = await rawFetch(`/api/transactions/export${queryString(filters as Record<string, unknown>)}`)
     return response.blob()
+  },
+  importHistory() {
+    return get<ImportReceipt[]>('/api/transactions/import/history')
   },
   import(file: File, batchId: string, allowDuplicates = false, previewToken?: string) {
     const data = new FormData()

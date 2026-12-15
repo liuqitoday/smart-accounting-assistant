@@ -225,6 +225,8 @@ public class LedgerService {
         jdbc.update("DELETE FROM mcp_connection_ledgers WHERE ledger_id = ?", ledgerId);
         jdbc.update("UPDATE mcp_connections SET default_ledger_id = NULL WHERE default_ledger_id = ?", ledgerId);
         jdbc.update("DELETE FROM transaction_save_receipts WHERE ledger_id = ?", ledgerId);
+        jdbc.update("DELETE FROM category_budgets WHERE ledger_id = ?", ledgerId);
+        jdbc.update("DELETE FROM monthly_budgets WHERE ledger_id = ?", ledgerId);
         transactionRepository.deleteByLedgerId(ledgerId);
         accountRepository.deleteByLedgerId(ledgerId);
         tagRepository.deleteByLedgerId(ledgerId);

@@ -76,6 +76,15 @@ async function open(wrapper: ReturnType<typeof render>, detail = 1): Promise<voi
 }
 
 describe('分类列表在手机可见区域内定位', () => {
+  it('窄屏带金额上下文时充分使用弹窗空间，并支持午餐别名', async () => {
+    const wrapper = render(rect(400), rect(180, 0, 390, 480))
+    await wrapper.setProps({ contextLabel: '支出 12.00' })
+    await open(wrapper)
+    expect(wrapper.get<HTMLElement>('.cs-dropdown').element.style.maxHeight).toBe('384px')
+    await wrapper.get('.cs-search-input').setValue(' 午餐 ')
+    expect(wrapper.get('[role="option"]').text()).toContain('中餐')
+  })
+
   it('下方充足时向下展开，触摸打开不自动弹出搜索键盘，选中后保留数字ID', async () => {
     const wrapper = render(rect(100))
     await open(wrapper)

@@ -26,9 +26,9 @@
 
     <main class="main-panel">
       <header class="topbar">
-        <RouterLink class="topbar-brand mobile-only" to="/dashboard">
+        <RouterLink class="topbar-brand mobile-only" to="/dashboard" aria-label="记账助手首页">
           <span class="brand-icon"><Wallet /></span>
-          <span>记账助手</span>
+          <span>{{ router.currentRoute.value.name === 'transactions' ? (router.currentRoute.value.query.status === 'deleted' ? '最近删除' : '账单明细') : '记账助手' }}</span>
         </RouterLink>
 
         <div class="topbar-context">

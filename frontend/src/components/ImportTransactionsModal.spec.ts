@@ -38,6 +38,7 @@ async function press(wrapper: ReturnType<typeof mountModal>, text: string) {
 describe('ImportTransactionsModal', () => {
   beforeEach(() => {
     localStorage.clear()
+    vi.spyOn(transactionsApi, 'importHistory').mockResolvedValue([])
     vi.spyOn(window, 'scrollTo').mockImplementation(() => {})
   })
   afterEach(() => vi.restoreAllMocks())
@@ -131,5 +132,28 @@ describe('ImportTransactionsModal', () => {
     expect(wrapper.emitted('imported')).toBeUndefined()
     wrapper.unmount()
     spy.mockRestore()
+  })
+
+  it('确认响应丢失时核对回执，重开和换文件后仍可撤销', async () => {
+    const receipt = { ...importResult, receiptId: 'review', undoId: 'saved', importedAt: '2026-12-01T08:30:00' }
+    vi.mocked(transactionsApi.importHistory).mockResolvedValueOnce([]).mockResolvedValue([receipt])
+    vi.spyOn(transactionsApi, 'import').mockResolvedValueOnce({ ...importResult, previewToken: 'review' }).mockRejectedValue(new TypeError('network'))
+    const undo = vi.spyOn(transactionsApi, 'undoImport').mockResolvedValue({ undoneCount: 9 })
+    const first = mountModal()
+    await chooseFile(first)
+    await press(first, '预览导入')
+    await press(first, '确认导入')
+    expect(first.text()).toContain('确认写入成功')
+    expect(first.emitted('imported')).toHaveLength(1)
+    first.unmount()
+    const second = mountModal()
+    await flushPromises()
+    await chooseFile(second)
+    await press(second, '撤销新增 9 笔')
+    useConfirmHost().settle(true)
+    await flushPromises()
+    expect(undo).toHaveBeenCalledWith('saved')
+    expect(second.text()).toContain('新增已撤销')
+    second.unmount()
   })
 })

@@ -332,6 +332,22 @@ class TransactionSaveSqliteIntegrationTest {
         assertThat(countTransactions()).isEqualTo(1);
         String undoId = mapper.readTree(confirmed).path("data").path("undoId").asText();
 
+        // 确认响应丢失后重试同一确认：SQLite 上重放原回执且不重复写入
+        mvc.perform(multipart("/api/transactions/import/confirm")
+                        .file(file).param("batchId", batch).param("previewToken", token)
+                        .with(csrf()).header("X-Ledger-Id", ledgerId))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.undoId").value(undoId))
+                .andExpect(jsonPath("$.data.receiptId").value(token));
+        assertThat(countTransactions()).isEqualTo(1);
+        mvc.perform(get("/api/transactions/import/history")
+                        .with(csrf()).header("X-Ledger-Id", ledgerId))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.length()").value(1))
+                .andExpect(jsonPath("$.data[0].receiptId").value(token))
+                .andExpect(jsonPath("$.data[0].undoId").value(undoId))
+                .andExpect(jsonPath("$.data[0].duplicates").doesNotExist());
+
         // 再次导入同一内容的新批次：SQLite 上也能识别已有交易为疑似重复
         mvc.perform(multipart("/api/transactions/import/preview")
                         .file(file).param("batchId", UUID.randomUUID().toString())
@@ -347,6 +363,11 @@ class TransactionSaveSqliteIntegrationTest {
                         .content("{\"undoId\":\"" + undoId + "\"}"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.undoneCount").value(1));
+        mvc.perform(get("/api/transactions/import/history")
+                        .with(csrf()).header("X-Ledger-Id", ledgerId))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data[0].undone").value(true))
+                .andExpect(jsonPath("$.data[0].undoId").doesNotExist());
         assertThat(jdbc.queryForObject(
                 "SELECT COUNT(*) FROM transactions WHERE ledger_id = ? AND deleted_at IS NULL",
                 Integer.class, ledgerId)).isZero();

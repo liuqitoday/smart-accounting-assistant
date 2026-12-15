@@ -1,6 +1,7 @@
 import { flushPromises } from '@vue/test-utils'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import router from './router'
+import { loginDestination } from '@/utils/loginDestination'
 
 vi.mock('@/stores/auth', () => ({ useAuthStore: () => ({ initialize: async () => {}, isAuthenticated: { value: true } }) }))
 vi.mock('@/stores/ledger', () => ({ useLedgerStore: () => ({ state: { initialized: true, ledgers: [{ id: 1 }] } }) }))
@@ -13,6 +14,13 @@ afterEach(() => {
 })
 
 describe('transaction query navigation', () => {
+  it('restores only protected app routes with their filters after login', () => {
+    const target = '/transactions?startDate=2026-12-01&type=EXPENSE#list'
+    expect(loginDestination(router, target)).toBe(target)
+    for (const invalid of ['/login', '/unknown', '//example.com', 'https://example.com', ['/transactions']]) {
+      expect(loginDestination(router, invalid)).toEqual({ name: 'dashboard' })
+    }
+  })
   it('leaves same-view pushes in place but honors browser scroll restoration', async () => {
     const from = router.resolve({ name: 'transactions' })
     const to = router.resolve({ name: 'transactions', query: { keyword: '午餐' } })

@@ -10,7 +10,7 @@
       <MessageBanner :message="message.text" :type="message.type" :auto-dismiss="false" @dismissed="clear" />
       <section v-if="result" class="import-summary" aria-label="导入核对">
         <div role="status" ref="summary" tabindex="-1">
-          <strong>{{ previewing ? '导入预览 · 尚未写入' : '导入结果' }}</strong> · 共 {{ result.totalRows }} 行
+          <strong>{{ previewing ? '导入预览 · 尚未写入' : result.undone ? '导入结果 · 新增已撤销' : '导入结果' }}</strong> · 共 {{ result.totalRows }} 行
           <dl class="counts">
             <div v-for="item in counts" :key="item.label"><dt>{{ item.label }}</dt><dd>{{ item.count }}</dd></div>
           </dl>
@@ -28,7 +28,7 @@
           <button class="button secondary compact" type="button" @click="downloadDuplicates">下载重复列表</button>
         </div>
         <div v-if="result.errors.length" class="review">
-          <strong class="warning">{{ result.errorCount }} 行有错误，将跳过</strong>
+          <strong class="warning">{{ result.errorCount }} 行有错误，{{ previewing ? '将跳过' : '已跳过' }}</strong>
           <p v-for="error in result.errors.slice(0, 5)" :key="error.row">第 {{ error.row }} 行：{{ error.field }} {{ error.message }}</p>
           <p v-if="result.errorCount > 5">仅展示前 5 条，列表可下载前 {{ result.errors.length }} 条。</p>
           <button class="button secondary compact" type="button" @click="downloadErrors">下载错误列表</button>
@@ -47,11 +47,23 @@
         <button v-else-if="!result || file" class="button" :class="{ secondary: result }" type="button" :disabled="!file || busy" @click="submit(false)">
           {{ busy ? '正在核对…' : batchId ? '预览重试原批次' : '预览导入' }}
         </button>
-        <button v-if="result?.undoId" class="button secondary" type="button" :disabled="busy" @click="undo">
+        <button v-if="result?.undoId" class="button secondary" type="button" :disabled="busy" @click="undo(result)">
           撤销本次新增的 {{ result.createdCount }} 笔
         </button>
         <button v-if="batchId" class="button ghost" type="button" :disabled="busy" @click="newBatch">开始新批次</button>
       </div>
+      <section v-if="previous.length || historyError" class="review" aria-label="我的导入记录">
+        <strong>我的导入记录 · 最近 10 次</strong>
+        <p v-if="historyError" role="status">记录暂时无法加载 <button type="button" class="button ghost compact" @click="loadHistory()">重试</button></p>
+        <div v-for="item in previous" :key="item.receiptId" class="receipt">
+          <div>
+            <time :datetime="item.importedAt">{{ item.importedAt?.replace('T', ' ') }}</time>
+            <span>新增 {{ item.createdCount }} · 更新 {{ item.updatedCount }} · 跳过 {{ item.skippedCount }} · 错误 {{ item.errorCount }}</span>
+          </div>
+          <strong v-if="item.undone">新增已撤销</strong>
+          <button v-else-if="item.undoId" class="button secondary compact" type="button" :disabled="busy" @click="undo(item)">撤销新增 {{ item.createdCount }} 笔</button>
+        </div>
+      </section>
     </div>
   </UiModal>
 </template>
@@ -59,13 +71,14 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, shallowRef, watch } from 'vue'
 import { transactionsApi } from '@/api'
+import { ApiError, invalidateQueries } from '@/api/http'
 import MessageBanner from '@/components/MessageBanner.vue'
 import UiModal from '@/components/UiModal.vue'
 import { useMessage } from '@/composables/useMessage'
 import { useConfirm } from '@/composables/useConfirm'
 import { useLedgerStore } from '@/stores/ledger'
 import { ledgerScope, readLocal, removeLocal, writeLocal } from '@/utils/localState'
-import type { ImportResult } from '@/types'
+import type { ImportReceipt, ImportResult } from '@/types'
 import { downloadBlob, formatMoney } from '@/utils/format'
 
 const open = defineModel<boolean>({ required: true })
@@ -77,6 +90,10 @@ const file = ref<File | null>(null)
 const fileInput = ref<HTMLInputElement | null>(null)
 const summary = ref<HTMLElement | null>(null)
 const result = shallowRef<ImportResult | null>(null)
+const history = shallowRef<ImportReceipt[]>([])
+const historyError = ref(false)
+const previous = computed(() => history.value.filter(item => item.receiptId !== result.value?.receiptId))
+let historyRequest = 0
 const busy = ref(false)
 const allowDuplicates = ref(false)
 const batchKey = `draft:${ledgerScope()}:csv-batch`
@@ -99,9 +116,26 @@ function resetFile(): void {
   pendingBatch = ''
 }
 
+async function loadHistory(): Promise<void> {
+  const request = ++historyRequest
+  try {
+    const receipts = await transactionsApi.importHistory()
+    if (request !== historyRequest) return
+    history.value = receipts
+    historyError.value = false
+  } catch {
+    if (request === historyRequest) historyError.value = true
+  }
+}
+
 watch(open, visible => {
-  if (!visible) resetFile()
-})
+  if (visible) void loadHistory()
+  else {
+    resetFile()
+    result.value = null
+    clear()
+  }
+}, { immediate: true })
 
 function onFileChange(event: Event): void {
   file.value = (event.target as HTMLInputElement).files?.[0] || null
@@ -117,7 +151,7 @@ function toggleDuplicates(): void {
 }
 
 async function newBatch(): Promise<void> {
-  if (busy.value || !await confirm({ title: '开始新批次', message: '结束原批次重试，清除本页撤销入口。账本中的交易会保留，新文件仍会检查重复。', confirmText: '开始新批次' })) return
+  if (busy.value || !await confirm({ title: '开始新批次', message: '结束原批次重试。已导入的交易会保留，仍可在导入记录中撤销新增交易。', confirmText: '开始新批次' })) return
   resetFile()
   removeLocal(batchKey)
   batchId.value = ''
@@ -140,6 +174,8 @@ async function submit(commit: boolean): Promise<void> {
     if (!commit && selected !== file.value) return
     result.value = response
     if (commit) {
+      historyRequest++
+      history.value = [response, ...history.value.filter(item => item.receiptId !== response.receiptId)].slice(0, 10)
       allowDuplicates.value = false
       if (!retained) showInfo('浏览器无法保存批次，请在本页完成重试。')
       emit('imported')
@@ -147,6 +183,19 @@ async function submit(commit: boolean): Promise<void> {
     await nextTick()
     summary.value?.focus()
   } catch (error) {
+    if (commit && (!(error instanceof ApiError) || !error.status || error.status >= 500 || error.status < 400)) {
+      await loadHistory()
+      if (history.value.some(item => item.receiptId === token)) {
+        result.value = null
+        allowDuplicates.value = false
+        invalidateQueries()
+        emit('imported')
+        showSuccess('已从导入记录确认写入成功，请查看下方回执。')
+      } else {
+        showInfo('暂未确认是否写入。请联网后查看导入记录，或使用原文件重试本次确认。')
+      }
+      return
+    }
     result.value = null
     allowDuplicates.value = false
     showError(error)
@@ -155,15 +204,16 @@ async function submit(commit: boolean): Promise<void> {
   }
 }
 
-async function undo(): Promise<void> {
-  const receipt = result.value
+async function undo(receipt: ImportReceipt): Promise<void> {
   if (!receipt?.undoId || busy.value) return
-  if (!await confirm({ title: '撤销本次新增', message: `将 ${receipt.createdCount} 笔新增交易移入「最近删除」。已更新的交易、账户和标签会保留。`, confirmText: '确认撤销', danger: true })) return
+  if (!await confirm({ title: '撤销本次新增', message: `将 ${receipt.importedAt?.replace('T', ' ') || '本次'} 导入的 ${receipt.createdCount} 笔新增交易移入「最近删除」。已更新的交易、账户和标签会保留。`, confirmText: '确认撤销', danger: true })) return
   busy.value = true
   clear()
   try {
     const { undoneCount } = await transactionsApi.undoImport(receipt.undoId)
-    resetFile()
+    historyRequest++
+    history.value = history.value.map(item => item.undoId === receipt.undoId ? { ...item, undoId: undefined, undone: true } : item)
+    if (receipt.undoId === result.value?.undoId) resetFile()
     result.value = null
     showSuccess(undoneCount ? `已将 ${undoneCount} 笔交易移入「最近删除」。` : '这次导入已撤销。')
     emit('imported')
@@ -203,6 +253,10 @@ function downloadDuplicates(): void {
 .review li + li { margin-top: 6px; }
 .review span { color: var(--color-muted); display: block; font-size: 13px; }
 .review .button { justify-self: start; }
+.receipt { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; }
+.receipt + .receipt { padding-top: 10px; border-top: 1px solid var(--color-border-soft); }
+.receipt time { font-variant-numeric: tabular-nums; }
+.import-flow .button { min-height: 44px; }
 .warning { color: var(--color-danger-text); }
 .checkbox-row { display: flex; align-items: center; gap: 8px; min-height: 44px; font-weight: 650; }
 .checkbox-row input { width: 18px; height: 18px; accent-color: var(--color-primary-text); }

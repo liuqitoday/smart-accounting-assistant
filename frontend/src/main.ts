@@ -9,7 +9,7 @@ const auth = useAuthStore()
 setUnauthorizedHandler(() => auth.forceLogout(true))
 watch(() => auth.state.expired, expired => {
   if (expired && router.currentRoute.value.name && !router.currentRoute.value.meta.public) {
-    void router.replace({ name: 'login', query: { expired: '1' } })
+    void router.replace({ name: 'login', query: { expired: '1', redirect: router.currentRoute.value.fullPath } })
   }
 })
 

@@ -10,6 +10,7 @@
       </template>
       <div v-else-if="summaryError" class="overview-unavailable" role="status"><p>本月汇总暂时无法加载</p><button class="button secondary" type="button" @click="loadSummary">重试</button></div>
       <div v-else aria-label="正在加载本月汇总" role="status"><SkeletonBlock class="summary-skeleton" /><SkeletonBlock class="summary-detail-skeleton" /></div>
+      <BudgetOverview />
     </section>
     <section class="quick-record" aria-label="开始记账">
       <button v-if="textEnabled" class="record-primary" type="button" :disabled="!ledger.canEdit.value" @click="openRecording('text')"><Sparkles aria-hidden="true" /><span><strong>说一句，记一笔</strong><small>金额、日期和分类，帮你填好</small></span><ChevronRight aria-hidden="true" /></button>
@@ -41,6 +42,7 @@ import { useRoute } from 'vue-router'
 import { ChevronRight, ImagePlus, PencilLine, Sparkles } from 'lucide-vue-next'
 import { statisticsApi, transactionsApi } from '@/api'
 import PageHeader from '@/components/PageHeader.vue'
+import BudgetOverview from '@/components/BudgetOverview.vue'
 import SkeletonBlock from '@/components/SkeletonBlock.vue'
 import TransactionDetail from '@/components/TransactionDetail.vue'
 import { useConnectivity } from '@/composables/useConnectivity'

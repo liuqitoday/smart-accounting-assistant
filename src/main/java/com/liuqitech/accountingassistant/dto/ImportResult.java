@@ -16,6 +16,16 @@ public class ImportResult {
     /** 确认导入后可用于撤销本次新增交易的编号。 */
     @JsonInclude(JsonInclude.Include.NON_NULL)
     private String undoId;
+    /** 确认回执编号（即本次预览令牌），用于导入记录去重与核对。 */
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    private String receiptId;
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    private String batchId;
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    private String importedAt;
+    /** 该批次新增交易已被撤销时为 true。 */
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    private Boolean undone;
     private int totalRows;
     private int createdCount;
     private int updatedCount;
@@ -43,6 +53,38 @@ public class ImportResult {
 
     public void setUndoId(String undoId) {
         this.undoId = undoId;
+    }
+
+    public String getReceiptId() {
+        return receiptId;
+    }
+
+    public void setReceiptId(String receiptId) {
+        this.receiptId = receiptId;
+    }
+
+    public String getBatchId() {
+        return batchId;
+    }
+
+    public void setBatchId(String batchId) {
+        this.batchId = batchId;
+    }
+
+    public String getImportedAt() {
+        return importedAt;
+    }
+
+    public void setImportedAt(String importedAt) {
+        this.importedAt = importedAt;
+    }
+
+    public Boolean getUndone() {
+        return undone;
+    }
+
+    public void setUndone(Boolean undone) {
+        this.undone = undone;
     }
 
     public int getTotalRows() {

@@ -4,6 +4,7 @@ import { useAuthStore } from '@/stores/auth'
 import { useLedgerStore } from '@/stores/ledger'
 import { useNavigation } from '@/stores/navigation'
 import { closeModalsForNavigation } from '@/utils/modalHistory'
+import { loginDestination } from '@/utils/loginDestination'
 
 const navigation = useNavigation()
 
@@ -49,10 +50,10 @@ router.beforeEach(async (to, from) => {
   await auth.initialize()
 
   if (!to.meta.public && !auth.isAuthenticated.value) {
-    return { name: 'login', query: auth.state.expired ? { expired: '1' } : undefined }
+    return { name: 'login', query: { expired: auth.state.expired ? '1' : undefined, redirect: to.fullPath } }
   }
   if (to.name === 'login' && auth.isAuthenticated.value) {
-    return { name: 'dashboard' }
+    return loginDestination(router, to.query.redirect)
   }
   if (!to.meta.public && auth.isAuthenticated.value) {
     const ledger = useLedgerStore()
