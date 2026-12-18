@@ -11,7 +11,7 @@
         </button>
         <button v-if="!inTrash" class="button secondary compact import-export-btn" type="button" :disabled="!ledger.canEdit.value" @click="openImportModal">
           <Upload />
-          导入 CSV
+          导入
         </button>
         <button v-if="!inTrash" class="button secondary compact import-export-btn" type="button" :disabled="exporting || showingPreviousQuery" @click="exportCsv">
           <Download />
