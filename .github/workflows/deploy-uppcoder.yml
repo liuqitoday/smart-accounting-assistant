@@ -59,7 +59,7 @@ jobs:
           printf '%s\n' "$UPPCODER_SSH_KEY" > ~/.ssh/id_ed25519
           chmod 600 ~/.ssh/id_ed25519
           cat > ~/.ssh/known_hosts <<'EOF'
-          [tewit1yi-java-accounting-assistant.apps-5.websson.cloud]:2222 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIM4Dt3Dnb1pfQTv5UEYKtApit+jnCBXb/BMXvpU3runI
+          [tewit1yi-java-accounting-assistant.apps-5.websson.cloud]:2222 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIKMoPsWP/f4D8OeDHGaUDNcZ1OR8IfM78NIj5yO1Rl11
           EOF
           chmod 600 ~/.ssh/known_hosts
 
