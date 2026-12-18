@@ -1,0 +1,129 @@
+name: Deploy to Uppcoder demo
+
+# CI（测试 + 完整构建）成功后，把 jar 通过 SSH 部署到 Uppcoder 公开演示站。
+# 也可以在 Actions 页面手动触发，部署当前 main。
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: uppcoder-demo-deploy
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      DEPLOY_SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
+      SSH_HOST: tewit1yi-java-accounting-assistant.apps-5.websson.cloud
+      SSH_PORT: '2222'
+      SSH_USER: tewit1yi
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.DEPLOY_SHA }}
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: maven
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Build jar (backend + frontend)
+        run: mvn -B clean package -DskipTests
+
+      - name: Set up SSH
+        env:
+          UPPCODER_SSH_KEY: ${{ secrets.UPPCODER_SSH_KEY }}
+        run: |
+          mkdir -p ~/.ssh
+          chmod 700 ~/.ssh
+          printf '%s\n' "$UPPCODER_SSH_KEY" > ~/.ssh/id_ed25519
+          chmod 600 ~/.ssh/id_ed25519
+          cat > ~/.ssh/known_hosts <<'EOF'
+          [tewit1yi-java-accounting-assistant.apps-5.websson.cloud]:2222 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIM4Dt3Dnb1pfQTv5UEYKtApit+jnCBXb/BMXvpU3runI
+          EOF
+          chmod 600 ~/.ssh/known_hosts
+
+      - name: Upload jar
+        run: |
+          ls -lh target/accounting-assistant-0.0.1-SNAPSHOT.jar
+          ssh -p "$SSH_PORT" -o BatchMode=yes "$SSH_USER@$SSH_HOST" \
+            'cat > ~/accounting-assistant.jar.new' \
+            < target/accounting-assistant-0.0.1-SNAPSHOT.jar
+
+      - name: Deploy on Uppcoder (pull, swap jar, restart, health check, rollback on failure)
+        run: |
+          ssh -p "$SSH_PORT" -o BatchMode=yes "$SSH_USER@$SSH_HOST" \
+            "bash -s -- $DEPLOY_SHA" <<'EOS'
+          set -eu
+          DEPLOY_SHA="$1"
+          exec 9>/tmp/uppcoder-deploy.lock
+          flock 9
+          cd /home/uppcoder/app
+          echo "== before: $(git rev-parse --short HEAD), deploying $DEPLOY_SHA"
+          git pull --ff-only origin main
+          echo "== source now at $(git rev-parse --short HEAD)"
+          test -s ~/accounting-assistant.jar.new
+          # 部署前备份数据库（保留最近 5 份）
+          mkdir -p ~/db-backups
+          PY="$(command -v python3 || echo /opt/pixi/.pixi/envs/default/bin/python3)"
+          "$PY" -c "import sqlite3,datetime; src=sqlite3.connect('file:/home/uppcoder/app/accounting-assistant.db?mode=ro',uri=True); dst=sqlite3.connect('/home/uppcoder/db-backups/accounting-assistant-'+datetime.datetime.now().strftime('%Y%m%d%H%M%S')+'.db'); src.backup(dst); dst.close(); src.close()"
+          ls -t ~/db-backups/*.db | tail -n +6 | xargs -r rm -f
+          SUPERVISORCTL="/opt/pixi/.pixi/envs/default/bin/supervisorctl -c /home/uppcoder/.config/supervisord.conf"
+          JAR=target/accounting-assistant-0.0.1-SNAPSHOT.jar
+          mkdir -p target
+          if [ -f "$JAR" ]; then cp -a "$JAR" "$JAR.bak-deploy"; fi
+          mv ~/accounting-assistant.jar.new "$JAR"
+          $SUPERVISORCTL restart accounting-assistant
+          ok=0
+          for i in $(seq 1 30); do
+            if curl -fsS -o /dev/null http://127.0.0.1:8081/api/auth/csrf; then ok=1; break; fi
+            sleep 3
+          done
+          if [ "$ok" != 1 ]; then
+            echo "!! health check failed, rolling back to previous jar"
+            if [ -f "$JAR.bak-deploy" ]; then
+              cp -a "$JAR.bak-deploy" "$JAR"
+              $SUPERVISORCTL restart accounting-assistant
+              for i in $(seq 1 30); do
+                if curl -fsS -o /dev/null http://127.0.0.1:8081/api/auth/csrf; then break; fi
+                sleep 3
+              done
+            fi
+            exit 1
+          fi
+          $SUPERVISORCTL status
+          df -h /home/uppcoder | tail -1
+          echo "== deployed $DEPLOY_SHA OK"
+          EOS
+
+      - name: Verify public demo
+        run: |
+          for i in $(seq 1 20); do
+            if curl -fsS -o /dev/null https://tewit1yi-java-accounting-assistant.apps-5.websson.cloud/api/auth/csrf; then
+              echo "public demo OK"
+              exit 0
+            fi
+            sleep 3
+          done
+          echo "public demo did not respond"
+          exit 1
