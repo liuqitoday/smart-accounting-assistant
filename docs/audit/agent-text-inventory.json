@@ -4,9 +4,9 @@
   "documentationFiles": [
     {
       "file": "README.md",
-      "bytes": 21925,
+      "bytes": 22131,
       "kind": "product/contributor documentation",
-      "lines": 506
+      "lines": 507
     },
     {
       "file": "docs/API.md",
@@ -22,9 +22,9 @@
     },
     {
       "file": "docs/DEPLOYMENT.md",
-      "bytes": 16443,
+      "bytes": 16832,
       "kind": "product/contributor documentation",
-      "lines": 620
+      "lines": 622
     },
     {
       "file": "docs/FILTER_AND_EXPORT_GUIDE.md",
@@ -34,9 +34,9 @@
     },
     {
       "file": "docs/MCP.md",
-      "bytes": 10850,
+      "bytes": 11676,
       "kind": "product/contributor documentation",
-      "lines": 169
+      "lines": 171
     },
     {
       "file": "docs/MCP_DESIGN.md",
@@ -51,5 +51,5 @@
       "lines": 141
     }
   ],
-  "totalBytes": 99229
+  "totalBytes": 100650
 }
