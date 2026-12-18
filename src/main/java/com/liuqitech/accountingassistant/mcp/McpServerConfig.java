@@ -6,6 +6,7 @@ import com.fasterxml.jackson.databind.ser.std.ToStringSerializer;
 import com.liuqitech.accountingassistant.exception.AccessDeniedException;
 import com.liuqitech.accountingassistant.exception.BusinessException;
 import com.liuqitech.accountingassistant.exception.ResourceNotFoundException;
+import com.liuqitech.accountingassistant.security.ClientIpResolver;
 import io.modelcontextprotocol.common.McpTransportContext;
 import io.modelcontextprotocol.json.jackson.JacksonMcpJsonMapper;
 import io.modelcontextprotocol.server.McpStatelessServerFeatures;
@@ -31,8 +32,17 @@ public class McpServerConfig {
     WebMvcStatelessServerTransport accountingMcpTransport(@Qualifier("mcpServerObjectMapper") ObjectMapper mapper) {
         return WebMvcStatelessServerTransport.builder().jsonMapper(new JacksonMcpJsonMapper(mapper))
                 .messageEndpoint("/mcp")
-                .contextExtractor(request -> McpTransportContext.create(Map.of(McpCaller.CONTEXT_KEY,
-                        Objects.requireNonNull(request.servletRequest().getAttribute(McpCaller.CONTEXT_KEY)))))
+                .contextExtractor(request -> {
+                    var servlet = request.servletRequest();
+                    Map<String, Object> values = new HashMap<>();
+                    values.put(McpCaller.CONTEXT_KEY,
+                            Objects.requireNonNull(servlet.getAttribute(McpCaller.CONTEXT_KEY)));
+                    Object meta = servlet.getAttribute(McpRequestMeta.CONTEXT_KEY);
+                    if (meta instanceof McpRequestMeta requestMeta) {
+                        values.put(McpRequestMeta.CONTEXT_KEY, requestMeta);
+                    }
+                    return McpTransportContext.create(values);
+                })
                 .build();
     }
 
@@ -47,6 +57,7 @@ public class McpServerConfig {
     private McpSchema.CallToolResult call(McpToolDefinitions.Definition definition, McpTransportContext context,
             McpSchema.CallToolRequest request, McpAccountingFacade facade, McpConnectionService connections, ObjectMapper mapper) {
         long start = System.nanoTime();
+        McpRequestMeta meta = requestMeta(context, request);
         McpCaller caller = null;
         Map<String, Object> args = request.arguments() == null ? Map.of() : request.arguments();
         String error = null;
@@ -56,7 +67,7 @@ public class McpServerConfig {
             caller = connections.refresh((McpCaller) context.get(McpCaller.CONTEXT_KEY));
             definition.validate(args);
             requestId = (String) args.get("clientRequestId");
-            Object data = facade.execute(definition.name(), caller, args);
+            Object data = facade.execute(definition.name(), caller, args, meta);
             if (definition.write()) {
                 transactionId = ((Number) ((Map<?, ?>) data).get("transactionId")).longValue();
             }
@@ -80,12 +91,31 @@ public class McpServerConfig {
             if (caller != null) {
                 try {
                     connections.record(caller, definition.name(), McpAccountingFacade.number(args, "ledgerId"), requestId,
-                            transactionId, error == null ? "SUCCESS" : "ERROR", error, (System.nanoTime() - start) / 1_000_000);
+                            transactionId, error == null ? "SUCCESS" : "ERROR", error,
+                            (System.nanoTime() - start) / 1_000_000, null, null, meta);
                 } catch (RuntimeException e) {
                     // A successful write already has atomic CREATED provenance. Do not hide its receipt.
                     log.warn("Unable to record MCP invocation metadata ({})", e.getClass().getSimpleName());
                 }
             }
         }
+    }
+
+    private static McpRequestMeta requestMeta(McpTransportContext context, McpSchema.CallToolRequest request) {
+        McpRequestMeta base = context != null && context.get(McpRequestMeta.CONTEXT_KEY) instanceof McpRequestMeta value
+                ? value : McpRequestMeta.EMPTY;
+        String clientName = base.clientName();
+        String clientVersion = base.clientVersion();
+        if (request.meta() != null
+                && request.meta().get("io.modelcontextprotocol/clientInfo") instanceof Map<?, ?> clientInfo) {
+            if (clientInfo.get("name") instanceof String name) {
+                clientName = ClientIpResolver.optional(ClientIpResolver.sanitizeHeaderValue(name, 128));
+            }
+            if (clientInfo.get("version") instanceof String version) {
+                clientVersion = ClientIpResolver.optional(ClientIpResolver.sanitizeHeaderValue(version, 64));
+            }
+        }
+        return new McpRequestMeta(clientName, clientVersion, base.protocolVersion(),
+                base.userAgent(), base.clientIp());
     }
 }

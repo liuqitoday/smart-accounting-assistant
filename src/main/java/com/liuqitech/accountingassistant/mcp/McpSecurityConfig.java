@@ -1,5 +1,6 @@
 package com.liuqitech.accountingassistant.mcp;
 
+import com.liuqitech.accountingassistant.security.ClientIpResolver;
 import jakarta.servlet.*;
 import jakarta.servlet.http.*;
 import org.springframework.beans.factory.annotation.Value;
@@ -25,11 +26,12 @@ public class McpSecurityConfig {
     @Bean
     @Order(1)
     SecurityFilterChain mcpSecurityChain(HttpSecurity http, McpConnectionService connections,
+            ClientIpResolver clientIpResolver,
             @Value("${spring.ai.mcp.server.enabled:true}") boolean enabled,
             @Value("${app.mcp.allowed-hosts:localhost,127.0.0.1,[::1]}") String hosts,
             @Value("${app.mcp.allowed-origins:}") String origins) throws Exception {
         // This filter is intentionally not a servlet Filter bean: it only runs in this chain.
-        var filter = new TokenFilter(connections, enabled, csv(hosts), csv(origins));
+        var filter = new TokenFilter(connections, clientIpResolver, enabled, csv(hosts), csv(origins));
         return http.securityMatcher("/mcp", "/mcp/**")
                 .csrf(csrf -> csrf.disable())
                 .cors(cors -> cors.disable())
@@ -59,13 +61,16 @@ public class McpSecurityConfig {
     private static final class TokenFilter extends OncePerRequestFilter {
         private static final int MAX_BYTES = 65536;
         private final McpConnectionService connections;
+        private final ClientIpResolver clientIpResolver;
         private final boolean enabled;
         private final Set<String> hosts;
         private final Set<String> origins;
         private final Map<String, Window> limits = new HashMap<>();
 
-        TokenFilter(McpConnectionService connections, boolean enabled, Set<String> hosts, Set<String> origins) {
+        TokenFilter(McpConnectionService connections, ClientIpResolver clientIpResolver,
+                    boolean enabled, Set<String> hosts, Set<String> origins) {
             this.connections = connections;
+            this.clientIpResolver = clientIpResolver;
             this.enabled = enabled;
             this.hosts = hosts;
             this.origins = origins;
@@ -95,12 +100,23 @@ public class McpSecurityConfig {
                 context.setAuthentication(UsernamePasswordAuthenticationToken.authenticated(caller.username(), null, List.of()));
                 SecurityContextHolder.setContext(context);
                 request.setAttribute(McpCaller.CONTEXT_KEY, caller);
+                request.setAttribute(McpRequestMeta.CONTEXT_KEY, requestMeta(request));
                 response.setHeader("Cache-Control", "no-store");
                 chain.doFilter(new BufferedRequest(request, body), response);
             } finally {
                 release(caller.username());
                 SecurityContextHolder.clearContext();
             }
+        }
+
+        private McpRequestMeta requestMeta(HttpServletRequest request) {
+            ClientIpResolver.Resolved resolved = clientIpResolver.resolve(request);
+            return new McpRequestMeta(
+                    null,
+                    null,
+                    ClientIpResolver.optional(ClientIpResolver.sanitizeHeaderValue(request.getHeader("MCP-Protocol-Version"), 64)),
+                    ClientIpResolver.optional(ClientIpResolver.sanitizeHeaderValue(request.getHeader("User-Agent"), 256)),
+                    ClientIpResolver.optional(resolved.clientIp()));
         }
 
         private boolean allowedOrigin(HttpServletRequest req, String origin) {

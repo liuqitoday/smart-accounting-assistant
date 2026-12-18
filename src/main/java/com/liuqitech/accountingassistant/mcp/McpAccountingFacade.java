@@ -69,16 +69,21 @@ public class McpAccountingFacade {
     }
 
     public Object execute(String tool, McpCaller caller, Map<String, Object> args) {
+        return execute(tool, caller, args, McpRequestMeta.EMPTY);
+    }
+
+    public Object execute(String tool, McpCaller caller, Map<String, Object> args, McpRequestMeta meta) {
+        McpRequestMeta requestMeta = meta == null ? McpRequestMeta.EMPTY : meta;
         if (tool.equals("accounting_create_transaction")) {
             Long ledgerId = number(args, "ledgerId");
             connections.authorize(caller, ledgerId, true);
-            return create(caller, ledgerId, args);
+            return create(caller, ledgerId, args, requestMeta);
         }
         if (tool.equals("accounting_update_transaction") || tool.equals("accounting_delete_transaction")
                 || tool.equals("accounting_restore_transaction")) {
             Long ledgerId = number(args, "ledgerId");
             connections.authorize(caller, ledgerId, true);
-            return mutate(caller, ledgerId, tool, args);
+            return mutate(caller, ledgerId, tool, args, requestMeta);
         }
         // JPA option validation and JDBC statistics share one connection and one snapshot.
         // A write owns its separate receipt transaction and must not nest inside this read.
@@ -122,7 +127,7 @@ public class McpAccountingFacade {
         return result;
     }
 
-    private Object create(McpCaller caller, Long ledgerId, Map<String, Object> args) {
+    private Object create(McpCaller caller, Long ledgerId, Map<String, Object> args, McpRequestMeta meta) {
         SaveTransactionRequest request = new SaveTransactionRequest();
         request.setAmount(decimal(args, "amount"));
         if (request.getAmount().signum() <= 0) throw invalid("金额必须大于 0");
@@ -153,7 +158,7 @@ public class McpAccountingFacade {
                 throw invalid("该 clientRequestId 已用于另一项操作，请使用新的请求标识", "IDEMPOTENCY_CONFLICT");
             }
         }, response -> connections.record(caller, "accounting_create_transaction", ledgerId,
-                request.getClientRequestId(), response.getId(), "CREATED", null, 0));
+                request.getClientRequestId(), response.getId(), "CREATED", null, 0, null, null, meta));
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("transactionId", saved.getId());
         result.put("ledgerId", ledgerId);
@@ -191,7 +196,7 @@ public class McpAccountingFacade {
                 "appliedFilters", applied);
     }
 
-    private Object mutate(McpCaller caller, Long ledgerId, String tool, Map<String, Object> args) {
+    private Object mutate(McpCaller caller, Long ledgerId, String tool, Map<String, Object> args, McpRequestMeta meta) {
         String requestId = normalizeUuid(text(args, "clientRequestId"));
         Long transactionId = number(args, "transactionId");
         Long expectedVersion = number(args, "expectedVersion");
@@ -255,7 +260,7 @@ public class McpAccountingFacade {
             jdbc.update("INSERT INTO mcp_mutation_receipts(ledger_id,username,client_request_id,tool_name,transaction_id,request_hash,response_json,created_at) VALUES(?,?,?,?,?,?,?,?)",
                     ledgerId, fresh.username(), requestId, tool, transactionId, requestHash, responseJson, System.currentTimeMillis());
             connections.record(fresh, tool, ledgerId, requestId, transactionId, outcome, null, 0,
-                    writeJson(before), writeJson(after));
+                    writeJson(before), writeJson(after), meta);
             return result;
         });
     }

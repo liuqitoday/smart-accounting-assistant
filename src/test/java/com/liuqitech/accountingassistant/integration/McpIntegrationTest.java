@@ -38,6 +38,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = {
         "spring.config.import=", "spring.sql.init.mode=never", "spring.ai.openai.api-key=disabled",
         "spring.ai.openai.base-url=http://127.0.0.1:9", "app.recurring-bills.cron=-", "app.mcp.cleanup-cron=-",
+        "app.trusted-proxies=127.0.0.1",
         "spring.datasource.driver-class-name=org.sqlite.JDBC",
         "spring.jpa.properties.hibernate.dialect=org.hibernate.community.dialect.SQLiteDialect"
 })
@@ -327,6 +328,66 @@ class McpIntegrationTest {
         assertThat(call(issued.token(), "accounting_create_transaction", args).path("ok").asBoolean()).isTrue();
     }
 
+    @Test void clientMetadataIsRecordedInCallsAndConnectionAndExposedByManagementApi() throws Exception {
+        var result = callWithMetadata(issued.token(), "accounting_get_context", Map.of());
+        assertThat(result.path("ok").asBoolean()).isTrue();
+
+        mvc.perform(get("/api/mcp/connections").with(user(username)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data[0].lastClientName").value("codex-cli"))
+                .andExpect(jsonPath("$.data[0].lastClientVersion").value("0.99.0"))
+                .andExpect(jsonPath("$.data[0].lastUserAgent").value("Codex-CLI/0.99.0"))
+                .andExpect(jsonPath("$.data[0].lastClientIp").value("203.0.113.42"));
+
+        var calls = connections.calls(username, issued.connection().id());
+        assertThat(calls).hasSize(1);
+        var call = calls.get(0);
+        assertThat(call.clientName()).isEqualTo("codex-cli");
+        assertThat(call.clientVersion()).isEqualTo("0.99.0");
+        assertThat(call.protocolVersion()).isEqualTo("2025-11-25");
+        assertThat(call.userAgent()).isEqualTo("Codex-CLI/0.99.0");
+        assertThat(call.clientIp()).isEqualTo("203.0.113.42");
+    }
+
+    @Test void writeProvenanceAndFinalCallLogsCarryClientMetadata() throws Exception {
+        var result = callWithMetadata(issued.token(), "accounting_create_transaction", transaction());
+        assertThat(result.path("ok").asBoolean()).isTrue();
+
+        String connectionId = issued.connection().id();
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM mcp_call_logs WHERE connection_id = ? "
+                        + "AND client_name = 'codex-cli' AND client_version = '0.99.0' "
+                        + "AND protocol_version = '2025-11-25' AND user_agent = 'Codex-CLI/0.99.0' "
+                        + "AND client_ip = '203.0.113.42'", Integer.class, connectionId)).isEqualTo(2);
+        var connection = connections.list(username).stream()
+                .filter(item -> item.id().equals(connectionId)).findFirst().orElseThrow();
+        assertThat(connection.lastClientName()).isEqualTo("codex-cli");
+        assertThat(connection.lastClientVersion()).isEqualTo("0.99.0");
+        assertThat(connection.lastUserAgent()).isEqualTo("Codex-CLI/0.99.0");
+        assertThat(connection.lastClientIp()).isEqualTo("203.0.113.42");
+    }
+
+    @Test void cleanupScrubsNetworkMetadataFromRetainedAuditsAndOldConnections() throws Exception {
+        var result = callWithMetadata(issued.token(), "accounting_create_transaction", transaction());
+        assertThat(result.path("ok").asBoolean()).isTrue();
+
+        String connectionId = issued.connection().id();
+        long old = System.currentTimeMillis() - 91L * 24 * 60 * 60 * 1000;
+        jdbc.update("UPDATE mcp_call_logs SET created_at = ? WHERE connection_id = ?", old, connectionId);
+        jdbc.update("UPDATE mcp_connections SET last_used_at = ? WHERE id = ?", old, connectionId);
+        connections.cleanLogs();
+
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM mcp_call_logs WHERE connection_id = ?", Integer.class, connectionId))
+                .isEqualTo(1);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM mcp_call_logs WHERE connection_id = ? AND outcome = 'CREATED'",
+                Integer.class, connectionId)).isEqualTo(1);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM mcp_call_logs WHERE connection_id = ? AND ("
+                        + "client_name IS NOT NULL OR client_version IS NOT NULL OR protocol_version IS NOT NULL "
+                        + "OR user_agent IS NOT NULL OR client_ip IS NOT NULL)", Integer.class, connectionId)).isZero();
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM mcp_connections WHERE id = ? AND ("
+                        + "last_client_name IS NOT NULL OR last_client_version IS NOT NULL "
+                        + "OR last_user_agent IS NOT NULL OR last_client_ip IS NOT NULL)", Integer.class, connectionId)).isZero();
+    }
+
     @Test void concurrentStatisticsShareJpaAndJdbcConnectionsWithoutExhaustingThePool() throws Exception {
         call(issued.token(), "accounting_create_transaction", transaction());
         var args = range(); args.put("mode", "summary"); args.put("categoryId", categoryId);
@@ -367,6 +428,25 @@ class McpIntegrationTest {
         JsonNode content = response.path("structuredContent");
         assertThat(response.path("isError").asBoolean()).isEqualTo(!content.path("ok").asBoolean());
         assertThat(mapper.readTree(response.path("content").get(0).path("text").asText())).isEqualTo(content);
+        return content;
+    }
+    JsonNode callWithMetadata(String token, String tool, Map<String, Object> args) throws Exception {
+        var params = new LinkedHashMap<String, Object>();
+        params.put("name", tool);
+        params.put("arguments", args);
+        params.put("_meta", Map.of("io.modelcontextprotocol/clientInfo",
+                Map.of("name", "codex-cli", "version", "0.99.0")));
+        var result = mvc.perform(post("/mcp").header("Authorization", "Bearer " + token)
+                        .header("User-Agent", "Codex-CLI/0.99.0")
+                        .header("MCP-Protocol-Version", "2025-11-25")
+                        .header("X-Forwarded-For", "203.0.113.42")
+                        .accept("application/json, text/event-stream").contentType(MediaType.APPLICATION_JSON)
+                        .content(mapper.writeValueAsString(Map.of("jsonrpc", "2.0", "id", 1,
+                                "method", "tools/call", "params", params))))
+                .andExpect(status().isOk()).andReturn();
+        var response = mapper.readTree(result.getResponse().getContentAsString()).path("result");
+        JsonNode content = response.path("structuredContent");
+        assertThat(response.path("isError").asBoolean()).isEqualTo(!content.path("ok").asBoolean());
         return content;
     }
     void assertError(JsonNode result, String code) { assertThat(result.path("ok").asBoolean()).isFalse(); assertThat(result.path("errorCode").asText()).isEqualTo(code); }

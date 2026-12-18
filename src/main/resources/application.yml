@@ -107,6 +107,8 @@ springdoc:
     enabled: false
 
 app:
+  # 可信反向代理 IP 或 CIDR（逗号分隔）。仅来自可信代理的请求才解析 X-Forwarded-For / X-Real-IP。
+  trusted-proxies: ${TRUSTED_PROXIES:}
   mcp:
     allowed-hosts: ${MCP_ALLOWED_HOSTS:localhost,127.0.0.1,[::1]}
     allowed-origins: ${MCP_ALLOWED_ORIGINS:}

@@ -387,6 +387,8 @@ sudo nginx -t
 sudo systemctl reload nginx
 ```
 
+通过 Nginx 等反向代理部署时，如果希望 HTTP 访问日志和 MCP 调用记录中的客户端 IP 反映真实来源，请将反向代理地址加入 `TRUSTED_PROXIES`（逗号分隔 IP 或 CIDR，例如本机代理配置 `TRUSTED_PROXIES=127.0.0.1,::1`）。未配置时，应用始终只信任直连对端地址，忽略伪造的 `X-Forwarded-For` / `X-Real-IP` 请求头。
+
 ### Caddy
 
 **安装 Caddy：**

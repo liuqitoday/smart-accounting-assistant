@@ -168,6 +168,40 @@ describe('MCP connections', () => {
     expect(wrapper.text()).toContain('还没有调用记录')
   })
 
+  it('shows recorded client metadata in connection details and call history', async () => {
+    api.list.mockResolvedValue([{
+      ...connection,
+      lastClientName: 'codex-cli', lastClientVersion: '0.99.0',
+      lastUserAgent: 'Codex-CLI/0.99.0', lastClientIp: '203.0.113.42'
+    }])
+    const { wrapper } = view(); await flushPromises()
+    await button(wrapper, '连接详情').trigger('click')
+    const details = wrapper.find('.connection-details')
+    expect(details.text()).toContain('最近客户端')
+    expect(details.text()).toContain('codex-cli 0.99.0')
+    expect(details.text()).toContain('最近来源 IP')
+    expect(details.text()).toContain('203.0.113.42')
+  })
+
+  it('shows client metadata in call history with a user-agent fallback', async () => {
+    api.calls.mockResolvedValue([
+      { id: 'named', toolName: 'accounting_get_context', ledgerId: 1, transactionId: null, outcome: 'SUCCESS',
+        errorCode: null, createdAt: '2026-12-01T01:00:00Z', durationMs: 1, clientName: 'codex-cli',
+        clientVersion: '0.99.0', protocolVersion: '2025-11-25', userAgent: 'Codex-CLI/0.99.0', clientIp: '203.0.113.42' },
+      { id: 'ua', toolName: 'accounting_get_context', ledgerId: 1, transactionId: null, outcome: 'SUCCESS',
+        errorCode: null, createdAt: '2026-12-01T01:00:00Z', durationMs: 1, clientName: null,
+        clientVersion: null, protocolVersion: null, userAgent: 'FallbackAgent/1.0', clientIp: null }
+    ])
+    const { wrapper } = view(); await flushPromises()
+    await button(wrapper, '调用记录').trigger('click'); await flushPromises()
+    const rows = wrapper.findAll('.call-list li')
+    expect(rows).toHaveLength(2)
+    expect(rows[0].text()).toContain('codex-cli 0.99.0')
+    expect(rows[0].text()).toContain('203.0.113.42')
+    expect(rows[1].text()).toContain('FallbackAgent/1.0')
+    expect(rows[1].text()).not.toContain('203.0.113.42')
+  })
+
   it('shows mutation outcomes and keeps failures distinct in call history', async () => {
     api.calls.mockResolvedValue([
       { id: 'update', toolName: 'accounting_update_transaction', outcome: 'UPDATED', transactionId: 21 },

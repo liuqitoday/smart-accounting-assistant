@@ -71,6 +71,8 @@
             <div><dt>创建时间</dt><dd>{{ formatDateTime(detailConnection.createdAt) }}</dd></div>
             <div><dt>有效期至</dt><dd>{{ formatDateTime(detailConnection.expiresAt) }}</dd></div>
             <div><dt>最近调用</dt><dd>{{ detailConnection.lastUsedAt ? formatDateTime(detailConnection.lastUsedAt) : '尚未使用' }}</dd></div>
+            <div v-if="formatClient(detailConnection.lastClientName, detailConnection.lastClientVersion, detailConnection.lastUserAgent)"><dt>最近客户端</dt><dd>{{ formatClient(detailConnection.lastClientName, detailConnection.lastClientVersion, detailConnection.lastUserAgent) }}</dd></div>
+            <div v-if="detailConnection.lastClientIp"><dt>最近来源 IP</dt><dd><code>{{ detailConnection.lastClientIp }}</code></dd></div>
           </dl>
           <p v-if="detailConnection.writable" class="muted-text">允许查询、新增、修改、软删除和恢复普通收支，实际操作仍受你在各账本中的成员权限限制。</p>
           <p v-else class="muted-text">仅允许查询账本、明细和统计，实际访问仍受你在各账本中的成员权限限制。</p>
@@ -103,7 +105,7 @@
       <p v-if="callsLoading" role="status">正在加载…</p>
       <div v-else-if="callsFailed"><p>调用记录加载失败</p><button class="button secondary" @click="loadCalls">重试</button></div>
       <p v-else-if="!calls.length">还没有调用记录。连接后，让助手查询可用账本即可验证接入。</p>
-      <ol v-else class="call-list"><li v-for="call in calls" :key="call.id"><div><strong>{{ toolLabel(call.toolName) }}</strong><span class="badge" :class="call.outcome === 'ERROR' ? 'neutral' : 'success'">{{ outcomeLabel(call.outcome) }}</span></div><small>{{ formatDateTime(call.createdAt) }}<template v-if="call.ledgerId"> · {{ ledgerName(call.ledgerId) }}</template><template v-if="call.transactionId"> · 账目 #{{ call.transactionId }}</template></small><code v-if="call.errorCode">{{ call.errorCode }}</code></li></ol>
+      <ol v-else class="call-list"><li v-for="call in calls" :key="call.id"><div><strong>{{ toolLabel(call.toolName) }}</strong><span class="badge" :class="call.outcome === 'ERROR' ? 'neutral' : 'success'">{{ outcomeLabel(call.outcome) }}</span></div><small>{{ formatDateTime(call.createdAt) }}<template v-if="call.ledgerId"> · {{ ledgerName(call.ledgerId) }}</template><template v-if="call.transactionId"> · 账目 #{{ call.transactionId }}</template><template v-if="formatClient(call.clientName, call.clientVersion, call.userAgent)"> · {{ formatClient(call.clientName, call.clientVersion, call.userAgent) }}</template><template v-if="call.clientIp"> · {{ call.clientIp }}</template></small><code v-if="call.errorCode">{{ call.errorCode }}</code></li></ol>
       <p class="muted-text">显示最近 100 条。账目新增、修改、删除和恢复的审计记录长期保留，其他调用记录保留 90 天。</p>
     </UiModal>
   </div>
@@ -220,6 +222,10 @@ function ledgerName(id: number) { return ledger.state.ledgers.find(l => l.id ===
 function statusLabel(status: string) { return ({ ACTIVE: '可用', REVOKED: '已撤销', EXPIRED: '已过期' } as Record<string, string>)[status] || status }
 function toolLabel(tool: string) { return ({ accounting_get_context: '获取可用账本', accounting_get_ledger_options: '获取记账选项', accounting_create_transaction: '新增账目', accounting_update_transaction: '修改账目', accounting_delete_transaction: '删除账目', accounting_restore_transaction: '恢复账目', accounting_list_transactions: '查询账单', accounting_get_transaction: '查看账目详情', accounting_get_statistics: '查询统计' } as Record<string, string>)[tool] || tool }
 function outcomeLabel(outcome: string) { return ({ CREATED: '已入账', UPDATED: '已修改', DELETED: '已删除', RESTORED: '已恢复', ERROR: '失败', SUCCESS: '成功' } as Record<string, string>)[outcome] || outcome }
+function formatClient(name?: string | null, version?: string | null, userAgent?: string | null) {
+  if (name) return version ? `${name} ${version}` : name
+  return userAgent || ''
+}
 </script>
 
 <style scoped>

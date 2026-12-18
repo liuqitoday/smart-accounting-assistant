@@ -11,6 +11,10 @@ export interface McpConnection {
   createdAt: string
   expiresAt: string
   lastUsedAt: string | null
+  lastClientName?: string | null
+  lastClientVersion?: string | null
+  lastUserAgent?: string | null
+  lastClientIp?: string | null
   status: 'ACTIVE' | 'REVOKED' | 'EXPIRED'
 }
 
@@ -24,6 +28,11 @@ export interface McpCall {
   errorCode: string | null
   createdAt: string
   durationMs: number
+  clientName?: string | null
+  clientVersion?: string | null
+  protocolVersion?: string | null
+  userAgent?: string | null
+  clientIp?: string | null
 }
 
 export const mcpApi = {

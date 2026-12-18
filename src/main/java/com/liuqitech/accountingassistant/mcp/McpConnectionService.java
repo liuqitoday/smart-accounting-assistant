@@ -37,11 +37,15 @@ public class McpConnectionService {
 
     public record Connection(String id, String name, String tokenPrefix, List<String> scopes,
                              List<Long> ledgerIds, Long defaultLedgerId, boolean writable,
-                             Instant createdAt, Instant expiresAt, Instant lastUsedAt, String status) {}
+                             Instant createdAt, Instant expiresAt, Instant lastUsedAt,
+                             String lastClientName, String lastClientVersion,
+                             String lastUserAgent, String lastClientIp, String status) {}
     public record Issued(Connection connection, String token) {}
     public record CallLog(String id, String toolName, Long ledgerId, String requestId,
                           Long transactionId, String outcome, String errorCode,
-                          Instant createdAt, long durationMs, String beforeJson, String afterJson) {}
+                          Instant createdAt, long durationMs, String beforeJson, String afterJson,
+                          String clientName, String clientVersion, String protocolVersion,
+                          String userAgent, String clientIp) {}
 
     @Transactional(readOnly = true)
     public List<Connection> list(String username) {
@@ -138,12 +142,32 @@ public class McpConnectionService {
     public void record(McpCaller caller, String tool, Long ledgerId, String requestId,
                        Long transactionId, String outcome, String errorCode, long durationMs,
                        String beforeJson, String afterJson) {
+        record(caller, tool, ledgerId, requestId, transactionId, outcome, errorCode, durationMs,
+                beforeJson, afterJson, McpRequestMeta.EMPTY);
+    }
+
+    @Transactional
+    public void record(McpCaller caller, String tool, Long ledgerId, String requestId,
+                       Long transactionId, String outcome, String errorCode, long durationMs,
+                       String beforeJson, String afterJson, McpRequestMeta meta) {
+        McpRequestMeta requestMeta = meta == null ? McpRequestMeta.EMPTY : meta;
+        long now = System.currentTimeMillis();
         jdbc.update("INSERT INTO mcp_call_logs "
-                        + "(id, connection_id, ledger_id, tool_name, request_id, transaction_id, outcome, error_code, created_at, duration_ms, before_json, after_json) "
-                        + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                        + "(id, connection_id, ledger_id, tool_name, request_id, transaction_id, outcome, error_code, "
+                        + "created_at, duration_ms, before_json, after_json, client_name, client_version, "
+                        + "protocol_version, user_agent, client_ip) "
+                        + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 UUID.randomUUID().toString(), caller.connectionId(), ledgerId, tool, requestId,
-                transactionId, outcome, errorCode, System.currentTimeMillis(), durationMs, beforeJson, afterJson);
-        jdbc.update("UPDATE mcp_connections SET last_used_at = ? WHERE id = ?", System.currentTimeMillis(), caller.connectionId());
+                transactionId, outcome, errorCode, now, durationMs, beforeJson, afterJson,
+                requestMeta.clientName(), requestMeta.clientVersion(), requestMeta.protocolVersion(),
+                requestMeta.userAgent(), requestMeta.clientIp());
+        jdbc.update("UPDATE mcp_connections SET last_used_at = ?, "
+                        + "last_client_name = COALESCE(?, last_client_name), "
+                        + "last_client_version = COALESCE(?, last_client_version), "
+                        + "last_user_agent = COALESCE(?, last_user_agent), "
+                        + "last_client_ip = COALESCE(?, last_client_ip) WHERE id = ?",
+                now, requestMeta.clientName(), requestMeta.clientVersion(),
+                requestMeta.userAgent(), requestMeta.clientIp(), caller.connectionId());
     }
 
     @Transactional(readOnly = true)
@@ -154,14 +178,26 @@ public class McpConnectionService {
                         rs.getObject("ledger_id") == null ? null : rs.getLong("ledger_id"), rs.getString("request_id"),
                         rs.getObject("transaction_id") == null ? null : rs.getLong("transaction_id"),
                         rs.getString("outcome"), rs.getString("error_code"), Instant.ofEpochMilli(rs.getLong("created_at")),
-                        rs.getLong("duration_ms"), rs.getString("before_json"), rs.getString("after_json")), id);
+                        rs.getLong("duration_ms"), rs.getString("before_json"), rs.getString("after_json"),
+                        rs.getString("client_name"), rs.getString("client_version"), rs.getString("protocol_version"),
+                        rs.getString("user_agent"), rs.getString("client_ip")), id);
     }
 
     @Scheduled(cron = "${app.mcp.cleanup-cron:0 30 3 * * *}", zone = "Asia/Shanghai")
     @Transactional
     public void cleanLogs() {
+        long cutoff = Instant.now().minus(90, ChronoUnit.DAYS).toEpochMilli();
+        jdbc.update("UPDATE mcp_call_logs SET client_name = NULL, client_version = NULL, protocol_version = NULL, "
+                        + "user_agent = NULL, client_ip = NULL "
+                        + "WHERE outcome IN ('CREATED','UPDATED','DELETED','RESTORED') AND created_at < ? "
+                        + "AND (client_name IS NOT NULL OR client_version IS NOT NULL OR protocol_version IS NOT NULL "
+                        + "OR user_agent IS NOT NULL OR client_ip IS NOT NULL)", cutoff);
+        jdbc.update("UPDATE mcp_connections SET last_client_name = NULL, last_client_version = NULL, "
+                        + "last_user_agent = NULL, last_client_ip = NULL WHERE last_used_at < ? "
+                        + "AND (last_client_name IS NOT NULL OR last_client_version IS NOT NULL "
+                        + "OR last_user_agent IS NOT NULL OR last_client_ip IS NOT NULL)", cutoff);
         jdbc.update("DELETE FROM mcp_call_logs WHERE outcome NOT IN ('CREATED','UPDATED','DELETED','RESTORED') AND created_at < ?",
-                Instant.now().minus(90, ChronoUnit.DAYS).toEpochMilli());
+                cutoff);
     }
 
     private Connection owned(String username, String id) {
@@ -179,6 +215,8 @@ public class McpConnectionService {
                 rs.getObject("default_ledger_id") == null ? null : rs.getLong("default_ledger_id"), writable,
                 Instant.ofEpochMilli(rs.getLong("created_at")), Instant.ofEpochMilli(expires),
                 rs.getObject("last_used_at") == null ? null : Instant.ofEpochMilli(rs.getLong("last_used_at")),
+                rs.getString("last_client_name"), rs.getString("last_client_version"),
+                rs.getString("last_user_agent"), rs.getString("last_client_ip"),
                 rs.getObject("revoked_at") != null ? "REVOKED" : expires <= System.currentTimeMillis() ? "EXPIRED" : "ACTIVE");
     }
 

@@ -343,6 +343,7 @@ export COOKIE_SECURE=true
 | `AI_MULTIMODAL_ENABLED` | 开启截图记账；要求当前服务和模型支持图片输入，复用现有 AI 配置 | `false` | 否 |
 | `REMEMBER_ME_KEY` | Remember-me 令牌签名密钥，生产环境务必设为随机值（`openssl rand -hex 32`） | 内置固定值（不安全，仅供本地） | 生产必填 |
 | `COOKIE_SECURE` | 启用 HTTPS Secure Cookie | `false` | 否 |
+| `TRUSTED_PROXIES` | 可信反向代理 IP 或 CIDR（逗号分隔）；仅来自可信代理的请求才解析 `X-Forwarded-For` / `X-Real-IP`，用于 HTTP 访问日志和 MCP 调用记录 | 空 | 否 |
 | `SERVER_PORT` | 服务端口 | `8081` | 否 |
 | `SPRING_DATASOURCE_URL` | 数据库路径 | `jdbc:sqlite:accounting-assistant.db?journal_mode=WAL&busy_timeout=5000&synchronous=NORMAL` | 否 |
 
